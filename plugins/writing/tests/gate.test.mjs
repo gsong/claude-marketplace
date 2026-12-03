@@ -160,6 +160,44 @@ test("report: sentence length is counted per sentence, not per line", () => {
   );
 });
 
+// A bold lead-in that ends in terminal punctuation inside the bold is its own
+// sentence. Limit is 8: the lead-in (4 words) plus the sentence (6) is 10, so
+// a splitter that merges them flags the line.
+test("report: a bold lead-in ending in a period is its own sentence", () => {
+  const body = "**Alpha beta gamma delta.** One two three four five six.";
+  assert.equal(onWrite(draft("technical", body)), null);
+});
+
+test("report: a bold lead-in ending in a colon is its own sentence", () => {
+  const body = "**Alpha beta gamma delta:** One two three four five six.";
+  assert.equal(onWrite(draft("technical", body)), null);
+});
+
+test("report: a list item with a bold lead-in is not flagged", () => {
+  const body = "- **Alpha beta gamma delta.** One two three four five six.";
+  assert.equal(onWrite(draft("technical", body)), null);
+});
+
+test("report: a bold lead-in does not excuse a long sentence after it", () => {
+  const body = "**Why.** One two three four five six seven eight nine.";
+  assert.match(onWrite(draft("technical", body)), /line 1: too long/);
+});
+
+test("report: a lead-in over the limit is still flagged on its own", () => {
+  const body = "**One two three four five six seven eight nine.** Short.";
+  assert.match(onWrite(draft("technical", body)), /line 1: too long/);
+});
+
+test("report: bold without terminal punctuation keeps the old count", () => {
+  const body = "**Alpha beta gamma delta** one two three four five six.";
+  assert.match(onWrite(draft("technical", body)), /line 1: too long/);
+});
+
+test("report: bold mid-sentence keeps the old count", () => {
+  const body = "One two three **four five six.** Seven eight nine.";
+  assert.match(onWrite(draft("technical", body)), /line 1: too long/);
+});
+
 // A code sample is not prose. Checking it produces noise that trains the reader
 // to ignore the gate.
 test("skip: fenced code blocks are not checked", () => {
