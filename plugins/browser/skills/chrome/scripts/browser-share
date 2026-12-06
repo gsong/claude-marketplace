@@ -7,12 +7,58 @@
 # The forward runs in the foreground, over the connection this machine holds
 # to that host, so the host never connects back. It ends when this run is
 # interrupted, and the host's port then stops answering.
+#
+# It fails with a message that says what to do when AGENT_BROWSER_SHARE_TO is
+# unset, and when the host's copy of the port is taken, such as by the host's
+# own Chrome. It never quits a Chrome on either machine, since another session
+# may be using it.
 set -euo pipefail
 
 here=$(dirname "${BASH_SOURCE[0]}")
 # shellcheck source=chrome.sh
 . "$here/chrome.sh"
 
+if [ -z "${AGENT_BROWSER_SHARE_TO:-}" ]; then
+  echo "AGENT_BROWSER_SHARE_TO is unset, so there is no machine to share Chrome with. It holds the Rex host label of that machine, such as grey, as rex hosts lists it. Set it, such as with: export AGENT_BROWSER_SHARE_TO=grey" >&2
+  exit 1
+fi
+
 "$here/browser-start"
 read_sidecar agent-browser.json
-exec rex -S "$AGENT_BROWSER_SHARE_TO" forward share --port "$sidecar_port" "$sidecar_port"
+
+# Stops the forward when this script is told to stop, then exits. A signal
+# sent to the whole process group, such as Ctrl-C or a closed tab, reaches rex
+# too. So rex first gets up to 2 seconds to close the forward by itself: a
+# second signal would interrupt that, and rex would warn that the forward may
+# still run. Only a signal sent to this script alone needs the SIGTERM.
+# shellcheck disable=SC2329 # the HUP, INT and TERM trap calls it
+stop_rex() {
+  local tries=10
+  while [ "$tries" -gt 0 ] && kill -0 "$rex_pid" 2>/dev/null; do
+    sleep 0.2
+    tries=$((tries - 1))
+  done
+  kill "$rex_pid" 2>/dev/null || true
+  wait "$rex_pid" 2>/dev/null || true
+  cat "$rex_errors" >&2
+  exit 1
+}
+
+# rex runs in the background so that the script can pass a signal on to it:
+# bash runs no trap while a foreground command runs. rex's stderr goes to a
+# file, so its error can be explained once rex fails. Its stdout, which says
+# where the forward listens, reaches the terminal as it prints.
+rex_errors=$(mktemp)
+trap 'rm -f "$rex_errors"' EXIT
+rex -S "$AGENT_BROWSER_SHARE_TO" forward share --port "$sidecar_port" "$sidecar_port" 2>"$rex_errors" &
+rex_pid=$!
+trap stop_rex HUP INT TERM
+status=0
+wait "$rex_pid" || status=$?
+cat "$rex_errors" >&2
+
+# rex's wording when the host's port is taken, as of rex on 2026-12-05.
+if [ "$status" -ne 0 ] && grep -q 'address already in use' "$rex_errors"; then
+  echo "Shared Chrome is not forwarded: port $sidecar_port on $AGENT_BROWSER_SHARE_TO is taken. Usually $AGENT_BROWSER_SHARE_TO's own Chrome for this repo holds it, such as one that connect --local started. browser-share never quits a Chrome, since another session may be using it. To free the port, quit that Chrome on $AGENT_BROWSER_SHARE_TO. To see what holds the port, run there: lsof -nP -iTCP:$sidecar_port -sTCP:LISTEN. Then run mise run browser:share again." >&2
+fi
+exit "$status"

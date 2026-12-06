@@ -87,8 +87,25 @@ fi
 echo "mise ERROR Task not found: browser:start, use \\\`mise tasks ls --all --hidden\\\` to list all tasks" >&2
 exit 1`,
   // Logs its arguments, one call per line. A forward runs until interrupted,
-  // so the stand-in returns at once, as if the user closed it.
-  rex: `echo "$*" >>"$STUB_STATE/rex.log"`,
+  // so the stand-in returns at once, as if the user closed it. When the test
+  // set an error, rex prints it and fails, as it does when it cannot listen.
+  rex: `
+echo "$*" >>"$STUB_STATE/rex.log"
+if [ -e "$STUB_STATE/rex-runs" ]; then
+  stopped() {
+    echo "stopped by $1" >>"$STUB_STATE/rex.log"
+    kill "$sleeper"
+    exit 1
+  }
+  for sig in HUP INT TERM; do trap "stopped $sig" "$sig"; done
+  sleep 30 &
+  sleeper=$!
+  wait "$sleeper"
+  exit 0
+fi
+[ -e "$STUB_STATE/rex-error" ] || exit 0
+cat "$STUB_STATE/rex-error" >&2
+exit 1`,
   // Logs its arguments, one per line, with a blank line after each call.
   // When the test allows it, Chrome comes up on the port it was given.
   open: `
@@ -162,6 +179,15 @@ export function world() {
     // mise fails with this message, as it does for an untrusted mise.toml.
     miseFails(message) {
       writeFileSync(join(dirs.state, "mise-error"), `${message}\n`);
+    },
+    // rex runs until a signal stops it, as a live forward does, and logs
+    // "stopped by <signal>" when one does.
+    rexRunsUntilStopped() {
+      writeFileSync(join(dirs.state, "rex-runs"), "");
+    },
+    // rex prints this message and fails.
+    rexFails(message) {
+      writeFileSync(join(dirs.state, "rex-error"), `${message}\n`);
     },
     // A PATH on which the command is missing, stand-in and real one alike.
     // Each PATH directory that holds the command becomes a copy, made of
@@ -242,6 +268,16 @@ export function world() {
       });
       failOnUnexpectedCalls(dirs.state);
       return result;
+    },
+    // Starts a script as run() would, without waiting for it. Resolves the
+    // child and a promise of its result, in the shape run() returns.
+    start(script, args = [], env = {}) {
+      const child = spawn(
+        resolve(SCRIPTS, script),
+        args,
+        spawnOptions(dirs, env),
+      );
+      return { child, exited: exited(child) };
     },
     // Starts each [script, args, env] call at once, as run() would, and
     // resolves to their results in the same order.
