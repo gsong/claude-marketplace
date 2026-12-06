@@ -277,7 +277,7 @@ test("on grey when the forwarded port answers, drives Shared Chrome without star
   assert.deepEqual(w.openCalls(), []);
 });
 
-test("on grey when grey's own Chrome holds the port, drives it as the persistent Chrome", () => {
+test("on grey when grey's own Chrome holds the port, stops and asks which Chrome to use", () => {
   const w = world();
   w.sidecar(SIDECAR);
   w.portUp(10082);
@@ -285,7 +285,53 @@ test("on grey when grey's own Chrome holds the port, drives it as the persistent
     `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
   );
   const r = w.run("connect", [scratchpad(w)], GREY);
+  assert.equal(r.status, 8);
+  assert.match(r.stderr, /own Chrome holds it/);
+  assert.equal(r.stdout, "");
+  assert.deepEqual(w.openCalls(), []);
+});
+
+test("on grey when nothing answers on the port, stops and asks which Chrome to use", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.chromeStartsOnOpen();
+  const r = w.run("connect", [scratchpad(w)], GREY);
+  assert.equal(r.status, 8);
+  assert.match(r.stderr, /mise run browser:share/);
+  assert.match(r.stderr, /silver/);
+  assert.match(r.stderr, /--local/);
+  assert.equal(r.stdout, "");
+  assert.deepEqual(w.openCalls(), []);
+});
+
+test("on grey with --local, starts grey's own persistent Chrome", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.chromeStartsOnOpen();
+  const r = w.run("connect", ["--local", scratchpad(w)], GREY);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(output(r).mode, "persistent");
+  assert.deepEqual(output(r), {
+    mode: "persistent",
+    root: w.cwd,
+    prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+  });
+  assert.ok(w.isUp(10082));
+});
+
+test("on grey without agent-browser.json, starts a scratch Chrome without asking", () => {
+  const w = world();
+  w.chromeStartsOnOpen();
+  const r = w.run("connect", [scratchpad(w)], GREY);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(output(r).mode, "scratch");
+  assert.ok(w.isUp(9300));
+});
+
+test("on grey with a broken agent-browser.json, stops with browser-start's message", () => {
+  const w = world();
+  w.sidecar('{"chromeProfile": "people-matcher"}\n');
+  const r = w.run("connect", [scratchpad(w)], GREY);
+  assert.equal(r.status, 6);
+  assert.match(r.stderr, /names no cdp port/);
   assert.deepEqual(w.openCalls(), []);
 });

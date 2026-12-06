@@ -19,7 +19,7 @@ Pass the session scratchpad named in your system prompt:
 
 It picks the mode, starts or reaches Chrome, and prints `key=value` lines:
 
-- `mode=`: `persistent` runs Chrome on the repo's profile, which keeps its logins. `scratch` runs Chrome on a throwaway profile, which starts signed out of everything. `remote` reaches the Chrome a human runs on the Mac. `shared` reaches the Chrome that another Mac forwards here with `browser-share`, on that Mac's profile and sign-ins. For logins that outlive the session, `/browser:setup` gives the repo a persistent profile.
+- `mode=`: `persistent` runs Chrome on the repo's profile, which keeps its logins. `scratch` runs Chrome on a throwaway profile, which starts signed out of everything. `remote` reaches the Chrome a human runs on the Mac. `shared` reaches the Chrome that another Mac forwards here with `browser-share`, on that Mac's profile and sign-ins. `connect --local` skips Shared Chrome and runs this Mac's own persistent Chrome. For logins that outlive the session, `/browser:setup` gives the repo a persistent profile.
 - `root=`: the repo root. That is the nearest directory, from the current one upward, that holds `agent-browser.json`, or else the git root.
 - `prefix=`: the exact command that runs `agent-browser`, with its connection flag, such as `agent-browser --cdp 9301`. Every `agent-browser` below means this prefix. Add no `--port`: `screenshot` reads it as a path.
 - `port=` and `profile=`, in scratch mode only. Keep `profile=` for `scratch-chrome stop`.
@@ -31,6 +31,7 @@ When it exits non-zero, show the user its message:
 - **5:** ask the user to run `mise run browser:start` in a terminal on the Mac, then run `connect` again.
 - **6:** stop. Chrome on the repo's port did not start, or belongs to another repo's profile. Leave a running Chrome as it is, since it may be mid-task for another session.
 - **7:** stop. The scratch Chrome did not start.
+- **8:** Shared Chrome does not answer here. Ask the user with your question tool to pick one of two choices. One: they run `mise run browser:share` in this repo on the Mac the message names. Two: you use this Mac's own Chrome, which has its own sign-ins. For the share, wait until the user says it runs, then run `connect` again. For this machine's Chrome, run `connect --local "<scratchpad>"`. The choice lasts for this session only, so never pass `--local` without asking.
 
 Then get your own session name, and pass `--session <name>` on every command:
 

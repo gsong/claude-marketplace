@@ -27,7 +27,7 @@
 
 A Mac you sit at can share a repo's Chrome, with its sign-ins, with another Mac you reach through Rex. On the Mac with the sign-ins, set `AGENT_BROWSER_SHARE_TO` to the other Mac's Rex host label, then run `browser-share` from the repo root. It opens the repo's Chrome, then forwards its `cdp` port to the same port on that host. The forward runs in the foreground over the connection your Mac already holds, so the other Mac never connects back. Interrupt it to end the share.
 
-On the other Mac, set `AGENT_BROWSER_SHARED_FROM` to the sharing Mac's name. When the repo's port answers there and no Chrome on that Mac holds it, `connect` prints the mode `shared` and drives the forwarded Chrome. Otherwise it picks the persistent mode as usual.
+On the other Mac, set `AGENT_BROWSER_SHARED_FROM` to the sharing Mac's name. When the repo's port answers there and no Chrome on that Mac holds it, `connect` prints the mode `shared` and drives the forwarded Chrome. Otherwise it stops with exit 8 and asks which Chrome to use: start the share on the sharing Mac, or use this Mac's own Chrome. That Mac's own Chrome starts only with `connect --local`. `/browser:chrome` passes it only after the user picks it, and only for that session.
 
 `connect` prints the mode and the exact `agent-browser` command for it. That command uses `pnpm exec agent-browser` when the repo's `package.json` lists `agent-browser` in `dependencies` or `devDependencies`, and the global `agent-browser` otherwise.
 

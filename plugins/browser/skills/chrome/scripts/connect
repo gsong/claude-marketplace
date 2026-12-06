@@ -2,14 +2,17 @@
 # Picks the chrome skill's mode, starts or reaches Chrome, and prints the
 # agent-browser command prefix that drives it.
 #
-#   connect <scratchpad>
+#   connect [--local] <scratchpad>
 #
 # Prints key=value lines on stdout: mode=, root=, prefix=, and in scratch mode
 # port= and profile=, which scratch-chrome start prints.
 #
 # With AGENT_BROWSER_SHARED_FROM set, such as on grey, the mode is shared when
 # the repo's port answers and no Chrome here holds it: browser-share, run on
-# that machine, forwards its Chrome to this port.
+# that machine, forwards its Chrome to this port. When the port leads anywhere
+# else, connect stops with status 8 so the user can choose. --local is that
+# choice: it starts this machine's own Chrome on the repo's profile, for this
+# run only.
 #
 # Each case where the skill must stop exits with its own status, with the
 # message for the user on stderr:
@@ -21,6 +24,9 @@
 #   6  on the Mac, browser-start failed, such as when another repo's Chrome
 #      holds the port: its message says why
 #   7  on the Mac, scratch-chrome start failed: its message says why
+#   8  with AGENT_BROWSER_SHARED_FROM set and no --local, Shared Chrome does not
+#      answer on the repo's port: the user runs mise run browser:share on that
+#      machine, or picks this machine's Chrome with --local
 set -euo pipefail
 
 here=$(dirname "${BASH_SOURCE[0]}")
@@ -28,6 +34,11 @@ here=$(dirname "${BASH_SOURCE[0]}")
 . "$here/chrome.sh"
 
 main() {
+  local use_local=
+  if [ "${1:-}" = --local ]; then
+    use_local=1
+    shift
+  fi
   [ $# -eq 1 ] || usage
   local root
   if in_container; then
@@ -36,10 +47,12 @@ main() {
     remote
   elif root=$(sidecar_dir); then
     cd "$root"
-    if shared_chrome_answers; then
+    if ! borrows_shared_chrome; then
+      persistent
+    elif shared_chrome_answers; then
       shared
     else
-      persistent
+      stop_for_choice
     fi
   else
     root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$PWD
@@ -49,7 +62,7 @@ main() {
 }
 
 usage() {
-  echo "usage: connect <scratchpad>" >&2
+  echo "usage: connect [--local] <scratchpad>" >&2
   exit 2
 }
 
@@ -67,18 +80,32 @@ remote() {
   echo "prefix=$(binary) $(config_flag)"
 }
 
-# Succeeds on the machine that borrows Shared Chrome, when the repo's port
-# answers and no Chrome on this machine holds it. Then the port leads to the
-# Chrome that browser-share forwarded from $AGENT_BROWSER_SHARED_FROM.
+# Succeeds when this session should drive Shared Chrome: this machine borrows
+# it from $AGENT_BROWSER_SHARED_FROM, the user did not pass --local, and
+# agent-browser.json names a port. A broken agent-browser.json goes to
+# browser-start, which says what is wrong with it.
+borrows_shared_chrome() {
+  [ -n "${AGENT_BROWSER_SHARED_FROM:-}" ] && [ -z "$use_local" ] &&
+    read_sidecar agent-browser.json 2>/dev/null
+}
+
+# Succeeds when the repo's port answers and no Chrome on this machine holds
+# it. Then the port leads to the Chrome that browser-share forwarded from
+# $AGENT_BROWSER_SHARED_FROM.
 shared_chrome_answers() {
-  [ -n "${AGENT_BROWSER_SHARED_FROM:-}" ] || return 1
-  read_sidecar agent-browser.json 2>/dev/null || return 1
   chrome_answers "$sidecar_port" && ! chrome_on_port "$sidecar_port" >/dev/null
 }
 
 shared() {
   echo "mode=shared"
   echo "prefix=$(binary) $(config_flag)"
+}
+
+# Stops on the machine that borrows Shared Chrome when the repo's port does not
+# lead to it. Starting this machine's own Chrome instead would drop the sign-ins
+# the user expects, so the user chooses.
+stop_for_choice() {
+  stop 8 "Shared Chrome from $AGENT_BROWSER_SHARED_FROM is not on port $sidecar_port. Either nothing answers there, or this machine's own Chrome holds it. Choose one: run mise run browser:share in this repo on $AGENT_BROWSER_SHARED_FROM, then run connect again. Or use this machine's own Chrome, with its own sign-ins: run connect --local."
 }
 
 persistent() {
