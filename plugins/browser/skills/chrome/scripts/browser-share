@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Shares the repo's Chrome with another machine, such as silver's Chrome with
+# grey. Run it from the repo root on the machine with the sign-ins. It opens
+# the repo's Chrome with browser-start, then forwards the repo's cdp port to
+# the same port on the Rex host that AGENT_BROWSER_SHARE_TO names.
+#
+# The forward runs in the foreground, over the connection this machine holds
+# to that host, so the host never connects back. It ends when this run is
+# interrupted, and the host's port then stops answering.
+set -euo pipefail
+
+here=$(dirname "${BASH_SOURCE[0]}")
+# shellcheck source=chrome.sh
+. "$here/chrome.sh"
+
+"$here/browser-start"
+read_sidecar agent-browser.json
+exec rex -S "$AGENT_BROWSER_SHARE_TO" forward share --port "$sidecar_port" "$sidecar_port"

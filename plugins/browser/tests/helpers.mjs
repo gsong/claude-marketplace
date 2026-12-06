@@ -1,7 +1,7 @@
 // Shared by the script suites. Not a test file: CI runs *.test.mjs only.
 //
 // Each test runs a script as a subprocess with stand-ins for the commands
-// that touch the Mac: uname, curl, ps and open, plus mise. The stand-ins read and write
+// that touch the Mac: uname, curl, ps and open, plus mise and rex. The stand-ins read and write
 // a state directory, so a test decides which ports answer and which Chrome
 // processes ps lists, then reads back what open was asked to start.
 
@@ -86,6 +86,9 @@ if [ -e "$STUB_STATE/mise-task" ]; then
 fi
 echo "mise ERROR Task not found: browser:start, use \\\`mise tasks ls --all --hidden\\\` to list all tasks" >&2
 exit 1`,
+  // Logs its arguments, one call per line. A forward runs until interrupted,
+  // so the stand-in returns at once, as if the user closed it.
+  rex: `echo "$*" >>"$STUB_STATE/rex.log"`,
   // Logs its arguments, one per line, with a blank line after each call.
   // When the test allows it, Chrome comes up on the port it was given.
   open: `
@@ -218,6 +221,12 @@ export function world() {
     // The argument lists curl was called with, one string per call.
     curlCalls() {
       const log = join(dirs.state, "curl.log");
+      if (!existsSync(log)) return [];
+      return readFileSync(log, "utf8").split("\n").filter(Boolean);
+    },
+    // The argument lists rex was called with, one string per call.
+    rexCalls() {
+      const log = join(dirs.state, "rex.log");
       if (!existsSync(log)) return [];
       return readFileSync(log, "utf8").split("\n").filter(Boolean);
     },

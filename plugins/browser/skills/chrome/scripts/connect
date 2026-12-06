@@ -7,6 +7,10 @@
 # Prints key=value lines on stdout: mode=, root=, prefix=, and in scratch mode
 # port= and profile=, which scratch-chrome start prints.
 #
+# With AGENT_BROWSER_SHARED_FROM set, such as on grey, the mode is shared when
+# the repo's port answers and no Chrome here holds it: browser-share, run on
+# that machine, forwards its Chrome to this port.
+#
 # Each case where the skill must stop exits with its own status, with the
 # message for the user on stderr:
 #
@@ -32,7 +36,11 @@ main() {
     remote
   elif root=$(sidecar_dir); then
     cd "$root"
-    persistent
+    if shared_chrome_answers; then
+      shared
+    else
+      persistent
+    fi
   else
     root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$PWD
     scratch "$1"
@@ -56,6 +64,20 @@ remote() {
   [ -n "${AGENT_BROWSER_CDP:-}" ] || stop 4 "AGENT_BROWSER_CDP is empty, so the container could not resolve the Mac's address, and cannot reach its Chrome."
   cdp_answers "$AGENT_BROWSER_CDP" || stop 5 "The Mac's Chrome does not answer at $AGENT_BROWSER_CDP. Run mise run browser:start in a terminal on the Mac, from the repo root."
   echo "mode=remote"
+  echo "prefix=$(binary) $(config_flag)"
+}
+
+# Succeeds on the machine that borrows Shared Chrome, when the repo's port
+# answers and no Chrome on this machine holds it. Then the port leads to the
+# Chrome that browser-share forwarded from $AGENT_BROWSER_SHARED_FROM.
+shared_chrome_answers() {
+  [ -n "${AGENT_BROWSER_SHARED_FROM:-}" ] || return 1
+  read_sidecar agent-browser.json 2>/dev/null || return 1
+  chrome_answers "$sidecar_port" && ! chrome_on_port "$sidecar_port" >/dev/null
+}
+
+shared() {
+  echo "mode=shared"
   echo "prefix=$(binary) $(config_flag)"
 }
 

@@ -257,3 +257,35 @@ test("takes exactly one argument, the scratchpad", () => {
   assert.match(r.stderr, /usage/);
   assert.deepEqual(w.openCalls(), []);
 });
+
+// On grey, AGENT_BROWSER_SHARED_FROM names the machine whose Chrome reaches
+// grey's copy of the repo's port, forwarded by browser-share.
+const GREY = { AGENT_BROWSER_SHARED_FROM: "silver" };
+
+test("on grey when the forwarded port answers, drives Shared Chrome without starting one", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.portUp(10082);
+  w.psLists();
+  const r = w.run("connect", [scratchpad(w)], GREY);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(output(r), {
+    mode: "shared",
+    root: w.cwd,
+    prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+  });
+  assert.deepEqual(w.openCalls(), []);
+});
+
+test("on grey when grey's own Chrome holds the port, drives it as the persistent Chrome", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.portUp(10082);
+  w.psLists(
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+  );
+  const r = w.run("connect", [scratchpad(w)], GREY);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(output(r).mode, "persistent");
+  assert.deepEqual(w.openCalls(), []);
+});
