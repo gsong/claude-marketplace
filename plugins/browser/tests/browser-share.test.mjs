@@ -82,3 +82,32 @@ test("stops the forward when the script itself is told to stop", async () => {
     "stopped by TERM",
   ]);
 });
+
+test("keeps the forward's block in the session AGENT_BROWSER_SHARE_SESSION names", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.chromeStartsOnOpen();
+  const r = w.run("browser-share", [], {
+    ...SILVER,
+    AGENT_BROWSER_SHARE_SESSION: "ava",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(w.rexCalls(), [
+    "-S grey forward share -s ava --port 10082 10082",
+  ]);
+});
+
+// What rex printed on silver on 2026-12-06 when grey had two sessions.
+const SESSION_AMBIGUOUS =
+  "Error: session target default is ambiguous: multiple sessions are available\n  HA   …063e83\n  ava  …1a8c94";
+
+test("says how to pick a session when the share host has several", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.chromeStartsOnOpen();
+  w.rexFails(SESSION_AMBIGUOUS);
+  const r = w.run("browser-share", [], SILVER);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /AGENT_BROWSER_SHARE_SESSION/);
+  assert.match(r.stderr, /rex -S grey ls/);
+});

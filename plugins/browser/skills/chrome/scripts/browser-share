@@ -2,7 +2,9 @@
 # Shares the repo's Chrome with another machine, such as silver's Chrome with
 # grey. Run it from the repo root on the machine with the sign-ins. It opens
 # the repo's Chrome with browser-start, then forwards the repo's cdp port to
-# the same port on the Rex host that AGENT_BROWSER_SHARE_TO names.
+# the same port on the Rex host that AGENT_BROWSER_SHARE_TO names. When that
+# host has several Rex sessions, AGENT_BROWSER_SHARE_SESSION names the one
+# that keeps the forward's block, since rex will not pick one by itself.
 #
 # The forward runs in the foreground, over the connection this machine holds
 # to that host, so the host never connects back. It ends when this run is
@@ -50,7 +52,11 @@ stop_rex() {
 # where the forward listens, reaches the terminal as it prints.
 rex_errors=$(mktemp)
 trap 'rm -f "$rex_errors"' EXIT
-rex -S "$AGENT_BROWSER_SHARE_TO" forward share --port "$sidecar_port" "$sidecar_port" 2>"$rex_errors" &
+session_args=()
+if [ -n "${AGENT_BROWSER_SHARE_SESSION:-}" ]; then
+  session_args=(-s "$AGENT_BROWSER_SHARE_SESSION")
+fi
+rex -S "$AGENT_BROWSER_SHARE_TO" forward share ${session_args[@]+"${session_args[@]}"} --port "$sidecar_port" "$sidecar_port" 2>"$rex_errors" &
 rex_pid=$!
 trap stop_rex HUP INT TERM
 status=0
@@ -60,5 +66,9 @@ cat "$rex_errors" >&2
 # rex's wording when the host's port is taken, as of rex on 2026-12-05.
 if [ "$status" -ne 0 ] && grep -q 'address already in use' "$rex_errors"; then
   echo "Shared Chrome is not forwarded: port $sidecar_port on $AGENT_BROWSER_SHARE_TO is taken. Usually $AGENT_BROWSER_SHARE_TO's own Chrome for this repo holds it, such as one that connect --local started. browser-share never quits a Chrome, since another session may be using it. To free the port, quit that Chrome on $AGENT_BROWSER_SHARE_TO. To see what holds the port, run there: lsof -nP -iTCP:$sidecar_port -sTCP:LISTEN. Then run mise run browser:share again." >&2
+fi
+# rex's wording when the host has several sessions, as of rex on 2026-12-06.
+if [ "$status" -ne 0 ] && grep -q 'is ambiguous: multiple sessions' "$rex_errors"; then
+  echo "Shared Chrome is not forwarded: $AGENT_BROWSER_SHARE_TO has several Rex sessions, and rex needs to know which one keeps the forward. Any of them works. To list them, run: rex -S $AGENT_BROWSER_SHARE_TO ls. Then set AGENT_BROWSER_SHARE_SESSION to one of their labels, such as with: export AGENT_BROWSER_SHARE_SESSION=<label>. Then run mise run browser:share again." >&2
 fi
 exit "$status"
