@@ -50,7 +50,7 @@ if [[ $rules_dir == "$plugin_root/defaults/rules" ]]; then
   rules_dir=$HOME/.claude/writing-line/rules
 fi
 
-reason=$("$(writing_perl)" "$(writing_bin_dir)/promote.pl" \
+reason=$("$(writing_perl)" "$(writing_scripts_dir)/promote.pl" \
   "$log" "$state/surfaced.txt" "$rules_dir" "$seed_from")
 
 [[ -z $reason ]] && exit 0

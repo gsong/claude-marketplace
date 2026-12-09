@@ -36,8 +36,8 @@ writing_state_dir() {
   printf '%s' "${WRITING_LINE_STATE:-$HOME/.claude/state/writing-line}"
 }
 
-writing_bin_dir() {
-  printf '%s' "${WRITING_LINE_BIN:-$plugin_root/bin}"
+writing_scripts_dir() {
+  printf '%s' "${WRITING_LINE_SCRIPTS:-$plugin_root/scripts}"
 }
 
 # Hooks may run without a login shell, where a perl that mise or Homebrew put

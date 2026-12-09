@@ -365,7 +365,7 @@ test("artifact: published .md and .html files, HTML flattened", () => {
 test("artifact: without html-prose.pl, HTML is still stripped of markup", () => {
   const bin = tempDir();
   symlinkSync(
-    join(HERE, "..", "bin", "voice-scan.pl"),
+    join(HERE, "..", "scripts", "voice-scan.pl"),
     join(bin, "voice-scan.pl"),
   );
   const dir = tempDir();
@@ -374,7 +374,7 @@ test("artifact: without html-prose.pl, HTML is still stripped of markup", () => 
     '<style>\n.techword { color: red }\n</style>\n<p title="techword">\nHi &amp; techword\n</p>\n',
   );
   const out = lint(call("Artifact", { file_path: "page.html" }, { cwd: dir }), {
-    env: { WRITING_LINE_BIN: bin },
+    env: { WRITING_LINE_SCRIPTS: bin },
   });
   assertAdvisory(out, /page\.html\]\nline 5: the word techword/);
   assert.doesNotMatch(
@@ -388,7 +388,7 @@ test("artifact: without html-prose.pl, HTML is still stripped of markup", () => 
 test("artifact: without html-prose.pl, a <pre> block is not scanned", () => {
   const bin = tempDir();
   symlinkSync(
-    join(HERE, "..", "bin", "voice-scan.pl"),
+    join(HERE, "..", "scripts", "voice-scan.pl"),
     join(bin, "voice-scan.pl"),
   );
   const dir = tempDir();
@@ -397,7 +397,7 @@ test("artifact: without html-prose.pl, a <pre> block is not scanned", () => {
     '<pre>\n{ "techword": 1 }\n</pre>\n<p>Hi techword</p>\n',
   );
   const out = lint(call("Artifact", { file_path: "page.html" }, { cwd: dir }), {
-    env: { WRITING_LINE_BIN: bin },
+    env: { WRITING_LINE_SCRIPTS: bin },
   });
   assertAdvisory(out, /page\.html\]\nline 4: the word techword/);
   assert.doesNotMatch(

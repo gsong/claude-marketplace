@@ -6,7 +6,7 @@
 """PreToolUse voice lint for text that leaves the machine: Slack, email drafts,
 canvases, Claude Docs, Google Drive files, Artifacts, and GitHub comments sent
 through `gh`. Reads the hook payload on stdin. Finds the outgoing text through
-the table in surfaces.py, scans it with bin/voice-scan.pl against common.md plus
+the table in surfaces.py, scans it with scripts/voice-scan.pl against common.md plus
 the surface's profile, and reports.
 
 Two kinds of report, because a PreToolUse hook's additionalContext reaches
@@ -127,9 +127,9 @@ def _state_dir() -> Path:
     return Path(env) if env else Path.home() / ".claude" / "state" / "writing-line"
 
 
-def _bin_dir() -> Path:
-    env = os.environ.get("WRITING_LINE_BIN")
-    return Path(env) if env else _plugin_root() / "bin"
+def _scripts_dir() -> Path:
+    env = os.environ.get("WRITING_LINE_SCRIPTS")
+    return Path(env) if env else _plugin_root() / "scripts"
 
 
 def _rule_files(profile: str) -> list[Path]:
@@ -151,7 +151,7 @@ def _scan(rule_files: list[Path], text: surfaces.Text) -> list[str]:
         tmp.write(prose)
         tmp.flush()
         result = subprocess.run(
-            [_perl(), str(_bin_dir() / "voice-scan.pl"), *map(str, rule_files), tmp.name],
+            [_perl(), str(_scripts_dir() / "voice-scan.pl"), *map(str, rule_files), tmp.name],
             capture_output=True,
             check=False,
             text=True,
@@ -161,7 +161,7 @@ def _scan(rule_files: list[Path], text: surfaces.Text) -> list[str]:
 
 
 def _flatten_html(markup: str) -> str:
-    """HTML is markup, not prose: flatten it with bin/html-prose.pl, the same
+    """HTML is markup, not prose: flatten it with scripts/html-prose.pl, the same
     converter the draft gate uses. If that fails (it needs HTML::Parser), strip
     tags here rather than scan CSS and attributes as sentences."""
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".html", prefix="writing-send-") as tmp:
@@ -169,7 +169,7 @@ def _flatten_html(markup: str) -> str:
         tmp.flush()
         try:
             result = subprocess.run(
-                [_perl(), str(_bin_dir() / "html-prose.pl"), tmp.name],
+                [_perl(), str(_scripts_dir() / "html-prose.pl"), tmp.name],
                 capture_output=True,
                 check=False,
                 text=True,

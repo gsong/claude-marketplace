@@ -11,7 +11,7 @@
 #     against the technical profile. The rest of the file may predate the rules
 #     or belong to someone else, and reporting it would bury the new text.
 #
-# The scan lives in bin/voice-scan.pl. It is perl because the rule files use \b
+# The scan lives in scripts/voice-scan.pl. It is perl because the rule files use \b
 # and other Perl-style regex. The awk and grep that ship with macOS are POSIX
 # and do not support it.
 set -uo pipefail
@@ -57,9 +57,9 @@ count=${fields[2]}
 case $tool in Write | Edit | MultiEdit) ;; *) exit 0 ;; esac
 
 rules_dir=$(writing_rules_dir)
-bin_dir=$(writing_bin_dir)
+scripts_dir=$(writing_scripts_dir)
 perl=$(writing_perl)
-scanner=$bin_dir/voice-scan.pl
+scanner=$scripts_dir/voice-scan.pl
 [[ -f $scanner ]] || exit 0
 
 # common.md carries the rules that hold for every profile. It is loaded first so
@@ -97,7 +97,7 @@ if [[ $file == */ai-swap/drafts/* ]]; then
   # the line where that block starts, so the numbers below still point into the
   # file the writer edits.
   scan=$file
-  converter=$bin_dir/html-prose.pl
+  converter=$scripts_dir/html-prose.pl
   if [[ $file == *.html || $file == *.htm ]] && [[ -f $converter ]]; then
     # mktemp -t means different things on macOS and GNU. A full template works
     # on both, so the gate runs the same on a Linux CI runner.

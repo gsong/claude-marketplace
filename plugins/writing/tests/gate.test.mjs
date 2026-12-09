@@ -644,7 +644,10 @@ test(
 // instead, noise and all.
 test("html: a failing converter falls back to the raw file", () => {
   const bin = mkdtempSync(join(tmpdir(), "wl-bin-broken-"));
-  symlinkSync(join(PLUGIN, "bin", "voice-scan.pl"), join(bin, "voice-scan.pl"));
+  symlinkSync(
+    join(PLUGIN, "scripts", "voice-scan.pl"),
+    join(bin, "voice-scan.pl"),
+  );
   writeFileSync(join(bin, "html-prose.pl"), "exit 1;\n");
   const result = spawnSync(GATE, {
     input: JSON.stringify({
@@ -652,7 +655,10 @@ test("html: a failing converter falls back to the raw file", () => {
       tool_input: { file_path: htmlDraft() },
     }),
     encoding: "utf-8",
-    env: { ...hookEnv({ rules: commonPlusBanned() }), WRITING_LINE_BIN: bin },
+    env: {
+      ...hookEnv({ rules: commonPlusBanned() }),
+      WRITING_LINE_SCRIPTS: bin,
+    },
   });
   assert.equal(result.status, 0, result.stderr);
   const out = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
