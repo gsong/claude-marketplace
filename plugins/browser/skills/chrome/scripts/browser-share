@@ -56,7 +56,9 @@ session_args=()
 if [ -n "${AGENT_BROWSER_SHARE_SESSION:-}" ]; then
   session_args=(-s "$AGENT_BROWSER_SHARE_SESSION")
 fi
-rex -S "$AGENT_BROWSER_SHARE_TO" forward share ${session_args[@]+"${session_args[@]}"} --port "$sidecar_port" "$sidecar_port" 2>"$rex_errors" &
+# rex gives up on a host after 10s by default. Over a slow network, such as one
+# with 750ms round trips to grey, rex needs 10 to 14s to reach the host.
+rex --timeout 30s -S "$AGENT_BROWSER_SHARE_TO" forward share ${session_args[@]+"${session_args[@]}"} --port "$sidecar_port" "$sidecar_port" 2>"$rex_errors" &
 rex_pid=$!
 trap stop_rex HUP INT TERM
 status=0

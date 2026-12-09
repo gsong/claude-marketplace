@@ -21,7 +21,9 @@ test("opens the repo's Chrome and forwards its port to the same port on the shar
   const r = w.run("browser-share", [], SILVER);
   assert.equal(r.status, 0, r.stderr);
   assert.ok(w.isUp(10082));
-  assert.deepEqual(w.rexCalls(), ["-S grey forward share --port 10082 10082"]);
+  assert.deepEqual(w.rexCalls(), [
+    "--timeout 30s -S grey forward share --port 10082 10082",
+  ]);
 });
 
 test("stops before opening Chrome when no share host is set", () => {
@@ -78,7 +80,7 @@ test("stops the forward when the script itself is told to stop", async () => {
   assert.notEqual(r.status, 0);
   await sleep(200);
   assert.deepEqual(w.rexCalls(), [
-    "-S grey forward share --port 10082 10082",
+    "--timeout 30s -S grey forward share --port 10082 10082",
     "stopped by TERM",
   ]);
 });
@@ -93,7 +95,7 @@ test("keeps the forward's block in the session AGENT_BROWSER_SHARE_SESSION names
   });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(w.rexCalls(), [
-    "-S grey forward share -s ava --port 10082 10082",
+    "--timeout 30s -S grey forward share -s ava --port 10082 10082",
   ]);
 });
 
