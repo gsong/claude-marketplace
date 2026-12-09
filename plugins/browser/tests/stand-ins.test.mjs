@@ -37,7 +37,7 @@ test("accepts the probes the scripts make", () => {
     probe(
       w,
       [
-        "curl -sf --max-time 1 http://127.0.0.1:9300/json/version",
+        "curl -sf --max-time 10 http://127.0.0.1:9300/json/version",
         "curl -s --max-time 1 http://127.0.0.1:9300/",
       ].join(" || "),
     ),

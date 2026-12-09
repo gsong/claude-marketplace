@@ -74,7 +74,7 @@ test("opens nothing when Chrome with this profile already answers", () => {
   assert.deepEqual(w.openCalls(), []);
   // Only Chrome's DevTools endpoint counts as Chrome answering.
   assert.deepEqual(w.curlCalls(), [
-    "-sf --max-time 1 http://127.0.0.1:10082/json/version",
+    "-sf --max-time 10 http://127.0.0.1:10082/json/version",
   ]);
 });
 

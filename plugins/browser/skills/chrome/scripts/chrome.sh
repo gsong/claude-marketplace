@@ -90,9 +90,11 @@ chrome_answers() {
 }
 
 # Succeeds when Chrome's DevTools endpoint answers at the base URL, such as
-# http://host.docker.internal:10082.
+# http://host.docker.internal:10082. It waits up to 10s, because a Chrome that
+# browser-share forwards over a slow network, such as airplane Wi-Fi, takes
+# about 4s to answer. A port that nothing holds still fails at once.
 cdp_answers() {
-  curl -sf --max-time 1 "$1/json/version" >/dev/null
+  curl -sf --max-time 10 "$1/json/version" >/dev/null
 }
 
 # Succeeds when no program at all holds the port. curl exits 7 only when

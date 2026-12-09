@@ -44,13 +44,13 @@ const STUBS = {
   curl: `
 echo "$*" >>"$STUB_STATE/curl.log"
 [ ! -e "$STUB_STATE/curl-delay" ] || sleep "$(cat "$STUB_STATE/curl-delay")"
-if [ -n "\${AGENT_BROWSER_CDP:-}" ] && [ "$*" = "-sf --max-time 1 $AGENT_BROWSER_CDP/json/version" ]; then
+if [ -n "\${AGENT_BROWSER_CDP:-}" ] && [ "$*" = "-sf --max-time 10 $AGENT_BROWSER_CDP/json/version" ]; then
   [ -e "$STUB_STATE/mac-chrome" ] || exit 7
   echo '{"Browser": "Chrome"}'
   exit 0
 fi
 url='http://127\\.0\\.0\\.1:([0-9]+)'
-devtools="^-sf --max-time 1 $url/json/version\\$"
+devtools="^-sf --max-time 10 $url/json/version\\$"
 bare="^-s --max-time 1 $url/\\$"
 if [[ $* =~ $devtools ]]; then
   reply='{"Browser": "Chrome"}'

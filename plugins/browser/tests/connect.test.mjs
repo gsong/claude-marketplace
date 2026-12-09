@@ -174,7 +174,7 @@ for (const [where, env] of CONTAINERS) {
       prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
     });
     assert.deepEqual(w.curlCalls(), [
-      "-sf --max-time 1 http://host.docker.internal:10082/json/version",
+      "-sf --max-time 10 http://host.docker.internal:10082/json/version",
     ]);
     assert.deepEqual(w.openCalls(), []);
   });
