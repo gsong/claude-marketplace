@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Opens Chrome on the Mac with remote debugging, for agent-browser. Run it from
 # a repo whose agent-browser.json names the port (cdp) and the profile
-# (chromeProfile). The profile lives at ~/.agent-browser/profiles/<chromeProfile>.
+# (chromeProfile). The profile lives at
+# ~/.config/agent-browser/profiles/<chromeProfile>.
 set -euo pipefail
 
 here=$(dirname "${BASH_SOURCE[0]}")
@@ -20,7 +21,7 @@ if [ ! -f "$sidecar" ]; then
 fi
 read_sidecar "$sidecar" || exit 1
 port=$sidecar_port name=$sidecar_name
-profile=$HOME/.agent-browser/profiles/$name
+profile=$profiles_dir/$name
 
 # The registry keeps /browser:setup from handing this port to another repo.
 # Chrome still starts when recording fails; ports says why on stderr.

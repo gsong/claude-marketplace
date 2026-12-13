@@ -247,23 +247,25 @@ export function world() {
     psListsWithPids(...lines) {
       psShows(dirs.state, "pid=,command=", lines);
     },
-    // The port registry, ~/.agent-browser/ports: one "<port> <profile>" line
+    // The port registry, ~/.config/agent-browser/ports: one "<port> <profile>" line
     // per repo.
     registryHolds(...lines) {
-      mkdirSync(join(dirs.home, ".agent-browser"), { recursive: true });
+      mkdirSync(join(dirs.home, ".config", "agent-browser"), {
+        recursive: true,
+      });
       writeFileSync(
-        join(dirs.home, ".agent-browser", "ports"),
+        join(dirs.home, ".config", "agent-browser", "ports"),
         lines.map((l) => `${l}\n`).join(""),
       );
     },
     // The directory a ports run holds while it reads and writes the registry.
-    lockDir: join(dirs.home, ".agent-browser", "ports.lock"),
+    lockDir: join(dirs.home, ".config", "agent-browser", "ports.lock"),
     // A lock left behind by a ports run that was killed.
     leftOverLock() {
       mkdirSync(this.lockDir, { recursive: true });
     },
     registry() {
-      const file = join(dirs.home, ".agent-browser", "ports");
+      const file = join(dirs.home, ".config", "agent-browser", "ports");
       if (!existsSync(file)) return [];
       return readFileSync(file, "utf8").split("\n").filter(Boolean);
     },

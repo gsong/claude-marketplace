@@ -37,7 +37,7 @@ For the sharing Mac's Chrome, `connect --request` asks for it without you touchi
 
 Run `/browser:setup` in a Claude session on the Mac. It runs the `setup` script, which checks everything before it writes anything. It writes three files at the repo root, and merges into a file that already exists:
 
-- `agent-browser.json` names the port Chrome listens on (`cdp`) and the profile directory (`chromeProfile`). Chrome keeps the profile's cookies in `~/.agent-browser/profiles/<chromeProfile>`, so the logins outlive each session. A profile name holds only lowercase letters, digits, `.`, `_` and `-`. Setup leaves an existing `agent-browser.json` as it is.
+- `agent-browser.json` names the port Chrome listens on (`cdp`) and the profile directory (`chromeProfile`). Chrome keeps the profile's cookies in `~/.config/agent-browser/profiles/<chromeProfile>`, so the logins outlive each session. A profile name holds only lowercase letters, digits, `.`, `_` and `-`. Setup leaves an existing `agent-browser.json` as it is.
 - `mise.toml` gets a `browser:start` task, so you can start Chrome from a terminal on the Mac.
 - `.claude/settings.json` gets the marketplace and enables the plugin, so teammates get it when they trust the repo.
 
@@ -49,9 +49,9 @@ Some repos have browser-only jobs, such as a consent screen or a menu item no AP
 
 Each repo needs its own port. Two repos on one port drive the same Chrome, so one repo's session acts with the other repo's logins.
 
-The port registry, `~/.agent-browser/ports`, holds one `<port> <profile>` line per repo. Setup picks the first port in 10100-10199 that the registry does not list, no running Chrome holds, and nothing answers on. `browser-start` records its port each time it runs, so a repo set up by hand joins the registry on its next start. When the registry gives that port to another profile, `browser-start` warns and opens Chrome anyway.
+The port registry, `~/.config/agent-browser/ports`, holds one `<port> <profile>` line per repo. Setup picks the first port in 10100-10199 that the registry does not list, no running Chrome holds, and nothing answers on. `browser-start` records its port each time it runs, so a repo set up by hand joins the registry on its next start. When the registry gives that port to another profile, `browser-start` warns and opens Chrome anyway.
 
-Each `ports` run holds the directory `~/.agent-browser/ports.lock` while it reads and writes the registry, so two runs at once cannot pick one port. A run killed outright can leave the directory behind. The next run then waits 10 seconds and fails with the `rmdir` command that removes it. Until then, each `browser-start` waits those 10 seconds before it opens Chrome.
+Each `ports` run holds the directory `~/.config/agent-browser/ports.lock` while it reads and writes the registry, so two runs at once cannot pick one port. A run killed outright can leave the directory behind. The next run then waits 10 seconds and fails with the `rmdir` command that removes it. Until then, each `browser-start` waits those 10 seconds before it opens Chrome.
 
 A throwaway Chrome from `scratch-chrome` takes the first port in 9300-9399 where no Chrome answers. The registry does not track these ports, so keep repo ports out of that range.
 
@@ -59,7 +59,7 @@ A throwaway Chrome from `scratch-chrome` takes the first port in 9300-9399 where
 
 Losing a persistent profile means signing in to every service again. The plugin guards it three ways:
 
-- Nothing in the plugin deletes, moves, renames, or resets anything under `~/.agent-browser/profiles/`.
+- Nothing in the plugin deletes, moves, renames, or resets anything under `~/.config/agent-browser/profiles/`.
 - `browser-start` never kills Chrome. When a Chrome on another profile holds the port, it exits 1 and names both profiles.
 - `scratch-chrome stop` deletes only a `chrome-*` directory inside a directory named `scratchpad`. It resolves symlinks and `..` first, and it refuses every other path.
 

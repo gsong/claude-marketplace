@@ -5,17 +5,25 @@
 # How long chrome_wait waits for Chrome to answer, in seconds.
 chrome_wait_seconds=${CHROME_WAIT_SECONDS:-15}
 
+# The plugin's own folder. It stays apart from ~/.agent-browser, which
+# agent-browser fills with its session files.
+plugin_dir=$HOME/.config/agent-browser
+
+# Each persistent profile is a directory here, named by its chromeProfile.
+# shellcheck disable=SC2034 # the scripts that source this file read it
+profiles_dir=$plugin_dir/profiles
+
 # The port registry: one "<port> <chromeProfile>" line per repo. ports keeps
 # it, and setup reads it before it claims a port.
-registry=$HOME/.agent-browser/ports
+registry=$plugin_dir/ports
 
 # Says what check_name allows, for a message.
 # shellcheck disable=SC2034 # the scripts that source this file read it
 name_rule='A profile name holds only lowercase letters, digits, ".", "_" and "-", such as "people-matcher".'
 
 # Succeeds when the name may name a profile. The name becomes a directory
-# under ~/.agent-browser/profiles, so it is neither . nor .. and holds no
-# slash. It is a field in a registry line, so it holds no space. It holds no
+# under ~/.config/agent-browser/profiles, so it is neither . nor .. and holds
+# no slash. It is a field in a registry line, so it holds no space. It holds no
 # capitals, because the Mac's disk ignores case: MyRepo and myrepo would share
 # one profile directory, but get two registry lines and two ports.
 check_name() {
@@ -60,7 +68,7 @@ read_sidecar() {
       ;;
   esac
   if ! check_name "$sidecar_name"; then
-    echo "$1 needs a chromeProfile that names one directory under ~/.agent-browser/profiles. $name_rule" >&2
+    echo "$1 needs a chromeProfile that names one directory under ~/.config/agent-browser/profiles. $name_rule" >&2
     return 1
   fi
 }

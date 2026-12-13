@@ -45,7 +45,7 @@ test("opens Chrome on the sidecar's port and profile, then waits for it", () => 
       "Google Chrome",
       "--args",
       "--remote-debugging-port=10082",
-      `--user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+      `--user-data-dir=${w.home}/.config/agent-browser/profiles/people-matcher`,
       "--no-first-run",
       "about:blank",
     ],
@@ -66,7 +66,7 @@ test("opens nothing when Chrome with this profile already answers", () => {
   w.sidecar(SIDECAR);
   w.portUp(10082);
   w.psLists(
-    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.config/agent-browser/profiles/people-matcher`,
   );
   const r = w.run("browser-start");
   assert.equal(r.status, 0, r.stderr);
@@ -86,7 +86,7 @@ test('finds its profile when the profile path contains " --"', () => {
   const home = join(w.home, "Chrome --profiles");
   mkdirSync(home);
   w.psLists(
-    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${home}/.agent-browser/profiles/people-matcher --no-first-run`,
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${home}/.config/agent-browser/profiles/people-matcher --no-first-run`,
   );
   const r = w.run("browser-start", [], { HOME: home });
   assert.equal(r.status, 0, r.stderr);
@@ -99,10 +99,10 @@ test("names both profiles when another profile holds the port", () => {
   w.sidecar(SIDECAR);
   w.portUp(10082);
   w.psLists(
-    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/givingpath`,
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.config/agent-browser/profiles/givingpath`,
     // A renderer of that Chrome carries the flags too. Only the browser
     // process says which profile holds the port.
-    `${CHROME} Helper (Renderer) --type=renderer --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+    `${CHROME} Helper (Renderer) --type=renderer --remote-debugging-port=10082 --user-data-dir=${w.home}/.config/agent-browser/profiles/people-matcher`,
   );
   const r = w.run("browser-start");
   assert.equal(r.status, 1);
@@ -116,7 +116,7 @@ test("does not mistake port 100820 for port 10082", () => {
   w.sidecar(SIDECAR);
   w.portUp(10082);
   w.psLists(
-    `${CHROME} --remote-debugging-port=100820 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+    `${CHROME} --remote-debugging-port=100820 --user-data-dir=${w.home}/.config/agent-browser/profiles/people-matcher`,
   );
   const r = w.run("browser-start");
   assert.equal(r.status, 1);
@@ -231,7 +231,7 @@ test("records once, however often it runs", () => {
   w.registryHolds("10082 people-matcher");
   w.portUp(10082);
   w.psLists(
-    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.config/agent-browser/profiles/people-matcher`,
   );
   const r = w.run("browser-start");
   assert.equal(r.status, 0, r.stderr);

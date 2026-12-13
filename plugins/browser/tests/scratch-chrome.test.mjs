@@ -2,7 +2,7 @@
 // skill runs it on the Mac when the repo has no agent-browser.json: start
 // opens Chrome on a throwaway profile inside the session scratchpad, and stop
 // quits that Chrome and deletes the profile. stop must never delete anything
-// else, above all a persistent profile under ~/.agent-browser/profiles.
+// else, above all a persistent profile under ~/.config/agent-browser/profiles.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -97,7 +97,7 @@ function profileAt(dir) {
 
 function persistentProfile(w) {
   return profileAt(
-    join(w.home, ".agent-browser", "profiles", "people-matcher"),
+    join(w.home, ".config", "agent-browser", "profiles", "people-matcher"),
   );
 }
 
@@ -162,7 +162,14 @@ for (const [what, target] of [
     "a scratchpad nested in the profiles directory",
     (w) =>
       profileAt(
-        join(w.home, ".agent-browser", "profiles", "scratchpad", "chrome-x"),
+        join(
+          w.home,
+          ".config",
+          "agent-browser",
+          "profiles",
+          "scratchpad",
+          "chrome-x",
+        ),
       ),
   ],
   [
@@ -203,7 +210,8 @@ test("stop refuses a path that climbs out of the scratchpad", () => {
     "..",
     "..",
     "..",
-    ".agent-browser",
+    ".config",
+    "agent-browser",
     "profiles",
     "people-matcher",
   );

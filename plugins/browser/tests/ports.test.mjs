@@ -1,6 +1,6 @@
 // Drives skills/chrome/scripts/ports as a subprocess. The setup skill runs
 // `ports claim <name>` on the Mac for a new repo. It prints a port no other
-// repo uses, and records it in the registry, ~/.agent-browser/ports.
+// repo uses, and records it in the registry, ~/.config/agent-browser/ports.
 
 import assert from "node:assert/strict";
 import { existsSync, rmdirSync } from "node:fs";
@@ -33,7 +33,7 @@ test("claim skips ports a running Chrome holds, even when closed to probes", () 
   const w = world();
   // A repo set up before the registry existed: only ps shows its port.
   w.psLists(
-    `${CHROME} --remote-debugging-port=10100 --user-data-dir=${w.home}/.agent-browser/profiles/givingpath`,
+    `${CHROME} --remote-debugging-port=10100 --user-data-dir=${w.home}/.config/agent-browser/profiles/givingpath`,
     `${CHROME} --remote-debugging-port=101010 --user-data-dir=/elsewhere`,
   );
   const r = w.run("ports", ["claim", "people-matcher"]);

@@ -130,8 +130,8 @@ pick_name() {
     name=$(derived_name)
   fi
   [ -z "$share" ] || return 0
-  if [ -d "$HOME/.agent-browser/profiles/$name" ] || [ -n "$(port_for_name "$name")" ]; then
-    stop 8 "The profile name \"$name\" is in use: ~/.agent-browser/profiles/$name exists, or $registry lists it. The registry does not record which repo holds a name. It may be this repo's other worktree, an earlier setup of this repo, or another repo with the same directory name. Rerun setup with --share to use that profile, with its port and logins, or with --name <name> to take another name."
+  if [ -d "$profiles_dir/$name" ] || [ -n "$(port_for_name "$name")" ]; then
+    stop 8 "The profile name \"$name\" is in use: $profiles_dir/$name exists, or $registry lists it. The registry does not record which repo holds a name. It may be this repo's other worktree, an earlier setup of this repo, or another repo with the same directory name. Rerun setup with --share to use that profile, with its port and logins, or with --name <name> to take another name."
   fi
 }
 
