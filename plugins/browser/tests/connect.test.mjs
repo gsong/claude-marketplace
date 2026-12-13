@@ -287,6 +287,9 @@ test("on grey when grey's own Chrome holds the port, stops and asks which Chrome
   const r = w.run("connect", [scratchpad(w)], GREY);
   assert.equal(r.status, 8);
   assert.match(r.stderr, /own Chrome holds it/);
+  assert.match(r.stderr, /connect --local/);
+  // Asking silver cannot help while grey's Chrome holds the port.
+  assert.doesNotMatch(r.stderr, /--request/);
   assert.equal(r.stdout, "");
   assert.deepEqual(w.openCalls(), []);
 });
@@ -295,12 +298,15 @@ test("on grey when nothing answers on the port, stops and asks which Chrome to u
   const w = world();
   w.sidecar(SIDECAR);
   w.chromeStartsOnOpen();
+  w.rexOpensBlocks();
   const r = w.run("connect", [scratchpad(w)], GREY);
   assert.equal(r.status, 8);
-  assert.match(r.stderr, /mise run browser:share/);
-  assert.match(r.stderr, /silver/);
-  assert.match(r.stderr, /--local/);
+  assert.match(r.stderr, /silver's Chrome or this machine's own/);
+  assert.match(r.stderr, /connect --request/);
+  assert.match(r.stderr, /connect --local/);
   assert.equal(r.stdout, "");
+  // Without --request, connect never asks silver.
+  assert.equal(w.blockOutput(), "");
   assert.deepEqual(w.openCalls(), []);
 });
 
@@ -334,4 +340,95 @@ test("on grey with a broken agent-browser.json, stops with browser-start's messa
   assert.equal(r.status, 6);
   assert.match(r.stderr, /names no cdp port/);
   assert.deepEqual(w.openCalls(), []);
+});
+
+// With --request, connect asks the machine in AGENT_BROWSER_SHARED_FROM for
+// Shared Chrome. It prints a terminal notification in a Rex block; a watcher
+// on that machine reads it from the block's events and forwards its Chrome.
+const REQUEST = "\x1b]777;notify;share-request;people-matcher 10082\x1b\\";
+
+test("on grey with --request, asks for Shared Chrome and drives it once the port answers", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.rexOpensBlocks();
+  w.watcherGrants(10082);
+  w.psLists();
+  const r = w.run("connect", ["--request", scratchpad(w)], GREY);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(w.blockOutput(), REQUEST);
+  assert.deepEqual(output(r), {
+    mode: "shared",
+    root: w.cwd,
+    prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+  });
+  assert.deepEqual(w.openCalls(), []);
+});
+
+test("on grey with --request when the port never answers, stops and names the ways on", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.rexOpensBlocks();
+  const r = w.run("connect", ["--request", scratchpad(w)], {
+    ...GREY,
+    SHARE_REQUEST_WAIT_SECONDS: "1",
+  });
+  assert.equal(r.status, 9);
+  assert.equal(w.blockOutput(), REQUEST);
+  assert.match(r.stderr, /notification on silver/);
+  assert.match(r.stderr, /watcher/);
+  assert.match(r.stderr, /mise run browser:share/);
+  assert.match(r.stderr, /--local/);
+  assert.equal(r.stdout, "");
+  assert.deepEqual(w.openCalls(), []);
+});
+
+test("on grey with --request when no Rex server runs, stops: nothing carries the request", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.rexFails("Error: no Rex server is running");
+  const r = w.run("connect", ["--request", scratchpad(w)], GREY);
+  assert.equal(r.status, 10);
+  assert.match(r.stderr, /no Rex server is running/);
+  assert.match(r.stderr, /carry the request/);
+  assert.match(r.stderr, /--local/);
+  assert.equal(r.stdout, "");
+});
+
+test("on grey with --request when rex is missing, stops: nothing carries the request", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  const r = w.run("connect", ["--request", scratchpad(w)], {
+    ...GREY,
+    PATH: w.pathWithout("rex"),
+  });
+  assert.equal(r.status, 10);
+  assert.match(r.stderr, /carry the request/);
+  assert.equal(r.stdout, "");
+});
+
+test("on grey with --request when grey's own Chrome holds the port, stops without asking silver", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.rexOpensBlocks();
+  w.portUp(10082);
+  w.psLists(
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+  );
+  const r = w.run("connect", ["--request", scratchpad(w)], GREY);
+  assert.equal(r.status, 8);
+  assert.match(r.stderr, /own Chrome holds it/);
+  assert.equal(w.blockOutput(), "");
+  assert.equal(r.stdout, "");
+});
+
+test("on grey with --request when Shared Chrome already answers, drives it without asking again", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.rexOpensBlocks();
+  w.portUp(10082);
+  w.psLists();
+  const r = w.run("connect", ["--request", scratchpad(w)], GREY);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(output(r).mode, "shared");
+  assert.equal(w.blockOutput(), "");
 });

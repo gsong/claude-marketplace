@@ -2,7 +2,7 @@
 # Picks the chrome skill's mode, starts or reaches Chrome, and prints the
 # agent-browser command prefix that drives it.
 #
-#   connect [--local] <scratchpad>
+#   connect [--local | --request] <scratchpad>
 #
 # Prints key=value lines on stdout: mode=, root=, prefix=, and in scratch mode
 # port= and profile=, which scratch-chrome start prints.
@@ -10,9 +10,13 @@
 # With AGENT_BROWSER_SHARED_FROM set, such as on grey, the mode is shared when
 # the repo's port answers and no Chrome here holds it: browser-share, run on
 # that machine, forwards its Chrome to this port. When the port leads anywhere
-# else, connect stops with status 8 so the user can choose. --local is that
-# choice: it starts this machine's own Chrome on the repo's profile, for this
-# run only.
+# else, connect stops with status 8 so the user can choose. --local and
+# --request are the two choices. --local starts this machine's own Chrome on
+# the repo's profile, for this run only. --request asks that machine for its
+# Chrome: a short Rex block prints a terminal notification titled
+# share-request, with the body "<chromeProfile> <cdp port>". A watcher there
+# reads it from the block's events, then forwards the Chrome to this port.
+# connect waits for the port to answer.
 #
 # Each case where the skill must stop exits with its own status, with the
 # message for the user on stderr:
@@ -25,8 +29,12 @@
 #      holds the port: its message says why
 #   7  on the Mac, scratch-chrome start failed: its message says why
 #   8  with AGENT_BROWSER_SHARED_FROM set and no --local, Shared Chrome does not
-#      answer on the repo's port: the user runs mise run browser:share on that
-#      machine, or picks this machine's Chrome with --local
+#      answer on the repo's port: the user picks that machine's Chrome with
+#      --request, or this machine's with --local. When this machine's own
+#      Chrome holds the port, only --local is offered
+#   9  with --request, the port did not answer in time: the other machine
+#      refused, or its watcher does not run
+#   10 with --request, rex could not open the block that carries the request
 set -euo pipefail
 
 here=$(dirname "${BASH_SOURCE[0]}")
@@ -34,11 +42,11 @@ here=$(dirname "${BASH_SOURCE[0]}")
 . "$here/chrome.sh"
 
 main() {
-  local use_local=
-  if [ "${1:-}" = --local ]; then
-    use_local=1
-    shift
-  fi
+  local use_local='' request=''
+  case ${1:-} in
+    --local) use_local=1 && shift ;;
+    --request) request=1 && shift ;;
+  esac
   [ $# -eq 1 ] || usage
   local root
   if in_container; then
@@ -51,6 +59,9 @@ main() {
       persistent
     elif shared_chrome_answers; then
       shared
+    elif [ -n "$request" ] && ! chrome_on_port "$sidecar_port" >/dev/null; then
+      request_shared_chrome
+      shared
     else
       stop_for_choice
     fi
@@ -62,7 +73,7 @@ main() {
 }
 
 usage() {
-  echo "usage: connect [--local] <scratchpad>" >&2
+  echo "usage: connect [--local | --request] <scratchpad>" >&2
   exit 2
 }
 
@@ -96,6 +107,22 @@ shared_chrome_answers() {
   chrome_answers "$sidecar_port" && ! chrome_on_port "$sidecar_port" >/dev/null
 }
 
+# Asks $AGENT_BROWSER_SHARED_FROM for Shared Chrome on the repo's profile and
+# port. A short Rex block prints the request as a terminal notification, and a
+# watcher on that machine reads it from the block's events.
+request_shared_chrome() {
+  # rex prints the new block's ID on stdout, which carries only key=value
+  # lines here, and its own errors on stderr.
+  rex run --focus=false --wait --shell=none -- \
+    printf '\033]777;notify;share-request;%s %s\033\134' "$sidecar_name" "$sidecar_port" >/dev/null ||
+    stop 10 "No Rex block could carry the request for Shared Chrome to $AGENT_BROWSER_SHARED_FROM: rex failed, as above. The request needs a Rex server running on this machine. Choose one: run mise run browser:share in this repo on $AGENT_BROWSER_SHARED_FROM, then run connect again. Or use this machine's own Chrome, with its own sign-ins: run connect --local."
+  local deadline=$(($(date +%s) + ${SHARE_REQUEST_WAIT_SECONDS:-30}))
+  until shared_chrome_answers; do
+    [ "$(date +%s)" -lt "$deadline" ] || stop 9 "Asked $AGENT_BROWSER_SHARED_FROM for Shared Chrome on profile $sidecar_name, but nothing answered on port $sidecar_port. Check the notification on $AGENT_BROWSER_SHARED_FROM: it says why a request was refused. If none showed, check that the share watcher runs there. Then choose one: run mise run browser:share in this repo on $AGENT_BROWSER_SHARED_FROM, then run connect again. Or use this machine's own Chrome, with its own sign-ins: run connect --local."
+    sleep 1
+  done
+}
+
 shared() {
   echo "mode=shared"
   echo "prefix=$(binary) $(config_flag)"
@@ -103,9 +130,13 @@ shared() {
 
 # Stops on the machine that borrows Shared Chrome when the repo's port does not
 # lead to it. Starting this machine's own Chrome instead would drop the sign-ins
-# the user expects, so the user chooses.
+# the user expects, so the user chooses. While this machine's own Chrome holds
+# the port, no forward can reach it, so asking for Shared Chrome cannot help.
 stop_for_choice() {
-  stop 8 "Shared Chrome from $AGENT_BROWSER_SHARED_FROM is not on port $sidecar_port. Either nothing answers there, or this machine's own Chrome holds it. Choose one: run mise run browser:share in this repo on $AGENT_BROWSER_SHARED_FROM, then run connect again. Or use this machine's own Chrome, with its own sign-ins: run connect --local."
+  if chrome_on_port "$sidecar_port" >/dev/null; then
+    stop 8 "Shared Chrome from $AGENT_BROWSER_SHARED_FROM cannot reach port $sidecar_port, because this machine's own Chrome holds it. Ask the user: use this machine's own Chrome, with its own sign-ins, by running connect --local? Or quit that Chrome first, then run connect again."
+  fi
+  stop 8 "Shared Chrome from $AGENT_BROWSER_SHARED_FROM does not answer on port $sidecar_port. Ask the user: $AGENT_BROWSER_SHARED_FROM's Chrome or this machine's own? For $AGENT_BROWSER_SHARED_FROM's Chrome, with its sign-ins, run connect --request: it asks $AGENT_BROWSER_SHARED_FROM to share it. For this machine's own Chrome, with its own sign-ins, run connect --local."
 }
 
 persistent() {

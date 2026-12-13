@@ -89,8 +89,20 @@ exit 1`,
   // Logs its arguments, one call per line. A forward runs until interrupted,
   // so the stand-in returns at once, as if the user closed it. When the test
   // set an error, rex prints it and fails, as it does when it cannot listen.
+  // When the test lets rex open blocks, rex run runs the command after --,
+  // as a block would, and keeps what it printed. When the test plays a
+  // watcher that grants, the granted port then comes up.
   rex: `
 echo "$*" >>"$STUB_STATE/rex.log"
+if [ "\${1:-}" = run ] && [ -e "$STUB_STATE/rex-blocks" ]; then
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+  shift
+  "$@" >>"$STUB_STATE/block-output"
+  if [ -e "$STUB_STATE/watcher-grants" ]; then
+    echo up >"$STUB_STATE/port-$(cat "$STUB_STATE/watcher-grants")"
+  fi
+  exit 0
+fi
 if [ -e "$STUB_STATE/rex-runs" ]; then
   stopped() {
     echo "stopped by $1" >>"$STUB_STATE/rex.log"
@@ -184,6 +196,21 @@ export function world() {
     // "stopped by <signal>" when one does.
     rexRunsUntilStopped() {
       writeFileSync(join(dirs.state, "rex-runs"), "");
+    },
+    // rex run opens a block that runs its command, as on a Mac whose Rex
+    // server runs.
+    rexOpensBlocks() {
+      writeFileSync(join(dirs.state, "rex-blocks"), "");
+    },
+    // A watcher on the other Mac answers each request by bringing the port
+    // up, as its forward does.
+    watcherGrants(port) {
+      writeFileSync(join(dirs.state, "watcher-grants"), String(port));
+    },
+    // What the blocks that rex run opened printed, all together.
+    blockOutput() {
+      const file = join(dirs.state, "block-output");
+      return existsSync(file) ? readFileSync(file, "utf8") : "";
     },
     // rex prints this message and fails.
     rexFails(message) {
