@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Shares this Mac's Chrome with the other Macs that ask for it. A launchd
+# agent runs it on the Mac with the sign-ins, such as silver.
+#
+# connect --request, on another Mac, prints a terminal notification titled
+# share-request, with the body "<chromeProfile> <cdp port>". The watcher
+# streams each served host's Rex events over this Mac's own connection, so
+# the host never connects back. For a request, it opens the profile's Chrome
+# on a port from this Mac's registry, and forwards that port to the
+# requested port on the host, in the Rex session the request came from.
+set -euo pipefail
+
+here=$(dirname "${BASH_SOURCE[0]}")
+# shellcheck source=chrome.sh
+. "$here/chrome.sh"
+
+allowlist=$plugin_dir/share-allowlist
+# The record of shares: one line per forward the watcher opened, as
+# "<host> <profile> <host port> <this Mac's port> <forward PID> <started>".
+# started is yes when the watcher opened the Chrome, and no when it found
+# the Chrome already running.
+record=$plugin_dir/shares
+# How long to wait before streaming a host again, in seconds. A stream ends
+# when this Mac sleeps or the host is unreachable.
+retry_seconds=${SHARE_WATCHER_RETRY_SECONDS:-10}
+
+main() {
+  local hosts host
+  hosts=$(served_hosts)
+  if [ -z "$hosts" ]; then
+    echo "$allowlist grants no profile to any host, so there is nothing to watch. Write one \"<host> <chromeProfile>\" line per grant, such as: sahaj sahaj. The host is its Rex label, as rex hosts lists it." >&2
+    exit 1
+  fi
+  forget_ended_shares
+  for host in $hosts; do
+    watch_host "$host" &
+  done
+  wait
+}
+
+# Prints each host the allowlist names, once. Lines starting with # are
+# comments.
+served_hosts() {
+  [ ! -f "$allowlist" ] || awk '!/^#/ && NF >= 2 { print $1 }' "$allowlist" | sort -u
+}
+
+# Drops the record's lines from an earlier run: their forwards ended with
+# it. Runs before any host's stream starts, so nothing else writes then.
+forget_ended_shares() {
+  [ -f "$record" ] || return 0
+  local line pid kept=$record.$$
+  while read -r line; do
+    pid=$(echo "$line" | awk '{ print $5 }')
+    ! kill -0 "$pid" 2>/dev/null || echo "$line"
+  done <"$record" >"$kept"
+  mv -f "$kept" "$record"
+}
+
+# Streams the host's events for as long as the watcher runs.
+watch_host() {
+  while true; do
+    stream "$1" || true
+    sleep "$retry_seconds"
+  done
+}
+
+# Reads the host's events and answers each share request, until the stream
+# ends.
+stream() {
+  local host=$1 session body
+  rex --timeout 30s -S "$host" events --all --json |
+    jq --unbuffered -rR 'fromjson?
+      | select(.type == "session_event")
+      | .payload as $p
+      | select($p.event.type == "block_event"
+          and $p.event.payload.name == "desktop_notification"
+          and $p.event.payload.payload.title == "share-request")
+      | [$p.session_id, $p.event.payload.payload.body] | @tsv' |
+    while IFS=$'\t' read -r session body; do
+      share "$host" "$session" "$body"
+    done
+}
+
+# Opens the profile's Chrome and forwards it to the host.
+share() {
+  local host=$1 session=$2 name port extra
+  read -r name port extra <<<"$3"
+  if ! request_ok "$name" "$port" "$extra"; then
+    # The text came from any program on the host, so show only its start.
+    notify "Refused $host's request for Chrome: \"${3:0:60}\" is not a share request. A share request is \"<chromeProfile> <cdp port>\". $name_rule"
+    return 0
+  fi
+  if ! allowed "$host" "$name"; then
+    notify "Refused $host's request for Chrome on profile $name: $allowlist does not allow $host that profile."
+    return 0
+  fi
+  if shared "$host" "$name" "$port"; then
+    notify "Chrome on profile $name is already shared with $host on port $port."
+    return 0
+  fi
+  local chrome_port started
+  if ! chrome_port=$("$here/ports" claim "$name" 2>&1); then
+    notify "Could not share Chrome on profile $name with $host: $chrome_port"
+    return 0
+  fi
+  # open_chrome prints the reason in place of yes or no when it fails.
+  if ! started=$(open_chrome "$chrome_port" "$profiles_dir/$name"); then
+    notify "Could not share Chrome on profile $name with $host: $started"
+    return 0
+  fi
+  if ! forward "$host" "$session" "$port" "$chrome_port"; then
+    notify "Could not share Chrome on profile $name with $host: $forward_error"
+    return 0
+  fi
+  echo "$host $name $port $chrome_port $forward_pid $started" >>"$record"
+  notify "Shared Chrome on profile $name with $host."
+}
+
+# Forwards this Mac's port to the host's port, in the session, and leaves
+# the forward running. Sets forward_pid once rex says where the forward
+# listens. Fails, with rex's last error line in forward_error, when rex exits
+# first. Call it directly, not in $(...), so both reach the caller.
+forward() {
+  local host=$1 session=$2 port=$3 chrome_port=$4 out err
+  out=$(mktemp) err=$(mktemp)
+  # rex gives up on a host after 10s by default. Over a slow network, rex
+  # needs 10 to 14s to reach the host, as browser-share found.
+  rex --timeout 30s -S "$host" forward share -s "$session" --port "$port" "$chrome_port" >"$out" 2>"$err" &
+  forward_pid=$!
+  until [ -s "$out" ]; do
+    if ! kill -0 "$forward_pid" 2>/dev/null; then
+      forward_error=$(tail -n 1 "$err")
+      rm -f "$out" "$err"
+      return 1
+    fi
+    sleep 0.2
+  done
+  rm -f "$out" "$err"
+}
+
+# Makes sure the profile's Chrome runs on the port, and prints yes when this
+# call opened it, or no when it already ran. Never quits a Chrome. Fails,
+# with the reason on stdout, when the port leads to anything else.
+open_chrome() {
+  local port=$1 profile=$2 chrome holder
+  if chrome_answers "$port"; then
+    if ! chrome=$(chrome_on_port "$port"); then
+      echo "something answers on port $port, but no Chrome with --remote-debugging-port=$port shows in ps."
+      return 1
+    fi
+    if ! chrome_runs_profile "$chrome" "$profile"; then
+      holder=$(chrome_profile_of "$chrome")
+      [ -n "$holder" ] || holder="Chrome's default profile"
+      echo "the Chrome on port $port uses the profile $holder, not $profile."
+      return 1
+    fi
+    echo no
+    return 0
+  fi
+  chrome_open "$port" "$profile"
+  if ! chrome_wait "$port"; then
+    echo "Chrome did not answer on port $port within $chrome_wait_seconds seconds."
+    return 1
+  fi
+  echo yes
+}
+
+# Succeeds when a live forward already shares the profile with the host's
+# port.
+shared() {
+  [ -f "$record" ] || return 1
+  local pid
+  while read -r pid; do
+    ! kill -0 "$pid" 2>/dev/null || return 0
+  done < <(awk -v host="$1" -v name="$2" -v port="$3" \
+    '$1 == host && $2 == name && $3 == port { print $5 }' "$record")
+  return 1
+}
+
+# Succeeds when the request holds a profile name and a port, and nothing
+# more. The name becomes a directory, so it passes check_name.
+request_ok() {
+  [ -z "$3" ] && check_name "$1" || return 1
+  case $2 in "" | *[!0123456789]*) return 1 ;; esac
+  [ "$2" -ge 1024 ] && [ "$2" -le 65535 ]
+}
+
+# Succeeds when the allowlist grants the host the profile.
+allowed() {
+  awk -v host="$1" -v name="$2" '!/^#/ && $1 == host && $2 == name { found = 1 } END { exit !found }' "$allowlist"
+}
+
+# Shows a macOS notification. The message goes to osascript as an
+# argument, never as script text. A notification that fails to show must not
+# end the host's stream, so its failure is ignored.
+notify() {
+  osascript -e 'on run argv' \
+    -e 'display notification (item 1 of argv) with title "Shared Chrome"' \
+    -e 'end run' "$1" || true
+}
+
+main "$@"
