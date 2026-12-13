@@ -356,12 +356,32 @@ test("on grey with --request, asks for Shared Chrome and drives it once the port
   const r = w.run("connect", ["--request", scratchpad(w)], GREY);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(w.blockOutput(), REQUEST);
+  // The block runs in the background, waits for its command, and skips the
+  // shell, so the notification is the only thing it prints.
+  assert.match(
+    w.rexCalls()[0],
+    /^run --focus=false --wait --shell=none -- printf /,
+  );
   assert.deepEqual(output(r), {
     mode: "shared",
     root: w.cwd,
     prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
   });
   assert.deepEqual(w.openCalls(), []);
+});
+
+test("on grey with --request when the forward takes a moment, waits for the port", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.rexOpensBlocks();
+  w.watcherGrants(10082, { delaySeconds: 2 });
+  w.psLists();
+  const r = w.run("connect", ["--request", scratchpad(w)], {
+    ...GREY,
+    SHARE_REQUEST_WAIT_SECONDS: "10",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(output(r).mode, "shared");
 });
 
 test("on grey with --request when the port never answers, stops and names the ways on", () => {

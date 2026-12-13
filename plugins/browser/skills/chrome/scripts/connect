@@ -115,12 +115,18 @@ request_shared_chrome() {
   # lines here, and its own errors on stderr.
   rex run --focus=false --wait --shell=none -- \
     printf '\033]777;notify;share-request;%s %s\033\134' "$sidecar_name" "$sidecar_port" >/dev/null ||
-    stop 10 "No Rex block could carry the request for Shared Chrome to $AGENT_BROWSER_SHARED_FROM: rex failed, as above. The request needs a Rex server running on this machine. Choose one: run mise run browser:share in this repo on $AGENT_BROWSER_SHARED_FROM, then run connect again. Or use this machine's own Chrome, with its own sign-ins: run connect --local."
+    stop 10 "No Rex block could carry the request for Shared Chrome to $AGENT_BROWSER_SHARED_FROM: rex failed, as above. The request needs rex and a running Rex server on this machine. $(share_or_local)"
+  # SHARE_REQUEST_WAIT_SECONDS lets the tests shorten the wait.
   local deadline=$(($(date +%s) + ${SHARE_REQUEST_WAIT_SECONDS:-30}))
   until shared_chrome_answers; do
-    [ "$(date +%s)" -lt "$deadline" ] || stop 9 "Asked $AGENT_BROWSER_SHARED_FROM for Shared Chrome on profile $sidecar_name, but nothing answered on port $sidecar_port. Check the notification on $AGENT_BROWSER_SHARED_FROM: it says why a request was refused. If none showed, check that the share watcher runs there. Then choose one: run mise run browser:share in this repo on $AGENT_BROWSER_SHARED_FROM, then run connect again. Or use this machine's own Chrome, with its own sign-ins: run connect --local."
+    [ "$(date +%s)" -lt "$deadline" ] || stop 9 "Asked $AGENT_BROWSER_SHARED_FROM for Shared Chrome on profile $sidecar_name, but nothing answered on port $sidecar_port. Check the notification on $AGENT_BROWSER_SHARED_FROM: it says why a request was refused. If none showed, check that the share watcher runs there. Then $(share_or_local)"
     sleep 1
   done
+}
+
+# The two ways on once a request fails: share by hand, or this machine's Chrome.
+share_or_local() {
+  echo "choose one: run mise run browser:share in this repo on $AGENT_BROWSER_SHARED_FROM, then run connect again. Or use this machine's own Chrome, with its own sign-ins: run connect --local."
 }
 
 shared() {

@@ -33,7 +33,7 @@ When it exits non-zero, show the user its message:
 - **7:** stop. The scratch Chrome did not start.
 - **8:** Shared Chrome does not answer here. Ask the user with your question tool which Chrome to use: the Chrome of the Mac the message names, with its sign-ins, or this Mac's own Chrome, with its own sign-ins. For the other Mac's, run `connect --request "<scratchpad>"`. For this Mac's, run `connect --local "<scratchpad>"`. When the message says this Mac's own Chrome holds the port, offer only `--local`, or quitting that Chrome. The choice lasts for this session only, so never pass `--request` or `--local` without asking.
 - **9:** the other Mac did not share its Chrome within about 30 seconds. Show the message, and ask the user with your question tool how to go on. One: they check the notification on that Mac, or run `mise run browser:share` in this repo there, then you run `connect --request` again. Two: you use this Mac's own Chrome with `connect --local`.
-- **10:** Rex could not carry the request, as when no Rex server runs on this Mac. Ask the user as for 9, without the retry of `--request`.
+- **10:** Rex could not carry the request, as when no Rex server runs on this Mac. Show the message, and ask the user with your question tool how to go on. One: they run `mise run browser:share` in this repo on the other Mac, then you run `connect` again. Two: you use this Mac's own Chrome with `connect --local`.
 
 Then get your own session name, and pass `--session <name>` on every command:
 
