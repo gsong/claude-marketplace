@@ -91,7 +91,8 @@ exit 1`,
   // set an error, rex prints it and fails, as it does when it cannot listen.
   // When the test lets rex open blocks, rex run runs the command after --,
   // as a block would, and keeps what it printed. When the test plays a
-  // watcher that grants, the granted port then comes up.
+  // watcher that grants, the granted port then comes up, after the
+  // watcher's delay.
   rex: `
 echo "$*" >>"$STUB_STATE/rex.log"
 if [ "\${1:-}" = run ] && [ -e "$STUB_STATE/rex-blocks" ]; then
@@ -99,7 +100,9 @@ if [ "\${1:-}" = run ] && [ -e "$STUB_STATE/rex-blocks" ]; then
   shift
   "$@" >>"$STUB_STATE/block-output"
   if [ -e "$STUB_STATE/watcher-grants" ]; then
-    echo up >"$STUB_STATE/port-$(cat "$STUB_STATE/watcher-grants")"
+    port=$(cat "$STUB_STATE/watcher-grants")
+    delay=$(cat "$STUB_STATE/watcher-delay" 2>/dev/null || echo 0)
+    (sleep "$delay" && echo up >"$STUB_STATE/port-$port") </dev/null >/dev/null 2>&1 &
   fi
   exit 0
 fi
@@ -203,9 +206,11 @@ export function world() {
       writeFileSync(join(dirs.state, "rex-blocks"), "");
     },
     // A watcher on the other Mac answers each request by bringing the port
-    // up, as its forward does.
-    watcherGrants(port) {
+    // up, as its forward does. With a delay, the port comes up that many
+    // seconds after rex run returns, as a real forward takes a moment.
+    watcherGrants(port, { delaySeconds = 0 } = {}) {
       writeFileSync(join(dirs.state, "watcher-grants"), String(port));
+      writeFileSync(join(dirs.state, "watcher-delay"), String(delaySeconds));
     },
     // What the blocks that rex run opened printed, all together.
     blockOutput() {
