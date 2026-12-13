@@ -7,7 +7,7 @@
 #
 # stop deletes only a chrome-* directory directly inside a directory named
 # scratchpad. It refuses every other path, so it can never reach a persistent
-# profile under ~/.agent-browser/profiles.
+# profile under ~/.config/agent-browser/profiles.
 set -euo pipefail
 
 # shellcheck source=chrome.sh
@@ -83,7 +83,7 @@ scratch_profile() {
   case $(basename "$real") in chrome-*) ;; *) return 1 ;; esac
   [ "$(basename "$(dirname "$real")")" = scratchpad ] || return 1
   local profiles
-  if profiles=$(real_dir "$HOME/.agent-browser"); then
+  if profiles=$(real_dir "$plugin_dir"); then
     case $real in "$profiles"/*) return 1 ;; esac
   fi
   echo "$real"

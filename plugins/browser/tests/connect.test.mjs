@@ -218,7 +218,7 @@ test("on the Mac when another profile holds the port, stops with browser-start's
   w.sidecar(SIDECAR);
   w.portUp(10082);
   w.psLists(
-    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/givingpath`,
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.config/agent-browser/profiles/givingpath`,
   );
   const r = w.run("connect", [scratchpad(w)]);
   assert.equal(r.status, 6);
@@ -282,7 +282,7 @@ test("on grey when grey's own Chrome holds the port, stops and asks which Chrome
   w.sidecar(SIDECAR);
   w.portUp(10082);
   w.psLists(
-    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.config/agent-browser/profiles/people-matcher`,
   );
   const r = w.run("connect", [scratchpad(w)], GREY);
   assert.equal(r.status, 8);
@@ -432,7 +432,7 @@ test("on grey with --request when grey's own Chrome holds the port, stops withou
   w.rexOpensBlocks();
   w.portUp(10082);
   w.psLists(
-    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.agent-browser/profiles/people-matcher`,
+    `${CHROME} --remote-debugging-port=10082 --user-data-dir=${w.home}/.config/agent-browser/profiles/people-matcher`,
   );
   const r = w.run("connect", ["--request", scratchpad(w)], GREY);
   assert.equal(r.status, 8);

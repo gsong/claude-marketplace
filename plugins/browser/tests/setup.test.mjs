@@ -171,7 +171,7 @@ test("asks when the registry lists the name", () => {
 
 test("asks when the profile directory exists", () => {
   const w = repo();
-  mkdirSync(join(w.home, ".agent-browser", "profiles", "repo"), {
+  mkdirSync(join(w.home, ".config", "agent-browser", "profiles", "repo"), {
     recursive: true,
   });
   const r = stops(w, 8, /worktree/);
@@ -210,9 +210,12 @@ test("keeps an existing agent-browser.json, and records its port", () => {
   write(w, "agent-browser.json", sidecar);
   // Its own name in use is no question: the file already holds it.
   w.registryHolds("10100 givingpath");
-  mkdirSync(join(w.home, ".agent-browser", "profiles", "people-matcher"), {
-    recursive: true,
-  });
+  mkdirSync(
+    join(w.home, ".config", "agent-browser", "profiles", "people-matcher"),
+    {
+      recursive: true,
+    },
+  );
   const r = setup(w, ["--name", "ignored-name"]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(output(r).port, "10082");

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Keeps ~/.agent-browser/ports, the registry of each repo's Chrome debugging
-# port. It keeps two repos off one port. Each line is "<port> <chromeProfile>".
+# Keeps ~/.config/agent-browser/ports, the registry of each repo's Chrome
+# debugging port. It keeps two repos off one port. Each line is
+# "<port> <chromeProfile>".
 #
 #   ports claim <name>          prints a free port for the profile and records it
 #   ports record <port> <name>  records the port a repo's Chrome runs on
