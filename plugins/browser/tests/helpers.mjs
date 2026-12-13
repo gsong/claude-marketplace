@@ -92,9 +92,25 @@ exit 1`,
   // When the test lets rex open blocks, rex run runs the command after --,
   // as a block would, and keeps what it printed. When the test plays a
   // watcher that grants, the granted port then comes up, after the
-  // watcher's delay.
+  // watcher's delay. rex events replays the lines the test wrote for the
+  // host once, then keeps the stream open, unless the test ends streams.
   rex: `
 echo "$*" >>"$STUB_STATE/rex.log"
+if [[ " $* " == *" events "* ]]; then
+  host=
+  for ((i = 1; i < $#; i++)); do
+    [ "\${!i}" != -S ] || { j=$((i + 1)) && host=\${!j}; }
+  done
+  if [ -e "$STUB_STATE/events-$host" ]; then
+    cat "$STUB_STATE/events-$host"
+    mv "$STUB_STATE/events-$host" "$STUB_STATE/events-$host.sent"
+  fi
+  [ ! -e "$STUB_STATE/streams-end" ] || exit 0
+  trap 'exit 0' TERM
+  sleep 30 &
+  wait
+  exit 0
+fi
 if [ "\${1:-}" = run ] && [ -e "$STUB_STATE/rex-blocks" ]; then
   while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
   shift
@@ -107,6 +123,8 @@ if [ "\${1:-}" = run ] && [ -e "$STUB_STATE/rex-blocks" ]; then
   exit 0
 fi
 if [ -e "$STUB_STATE/rex-runs" ]; then
+  # A forward says where it listens, once it listens.
+  [[ " $* " != *" forward "* ]] || echo "127.0.0.1:0"
   stopped() {
     echo "stopped by $1" >>"$STUB_STATE/rex.log"
     kill "$sleeper"
@@ -123,6 +141,10 @@ cat "$STUB_STATE/rex-error" >&2
 exit 1`,
   // Logs its arguments, one per line, with a blank line after each call.
   // When the test allows it, Chrome comes up on the port it was given.
+  // Logs the message of each notification, one per line. The message is
+  // the last argument, as share-watcher passes it.
+  osascript: `
+echo "\${!#}" >>"$STUB_STATE/notifications"`,
   open: `
 printf '%s\\n' "$@" >>"$STUB_STATE/open.log"
 echo >>"$STUB_STATE/open.log"
@@ -219,6 +241,39 @@ export function world() {
       const file = join(dirs.state, "block-output");
       return existsSync(file) ? readFileSync(file, "utf8") : "";
     },
+    // The share allowlist: one "<host> <profile>" line per grant.
+    allowlistHolds(...lines) {
+      mkdirSync(pluginDir, { recursive: true });
+      writeFileSync(
+        join(pluginDir, "share-allowlist"),
+        lines.map((l) => `${l}\n`).join(""),
+      );
+    },
+    // rex events on the host prints these events, as JSON lines.
+    hostSends(host, ...events) {
+      writeFileSync(
+        join(dirs.state, `events-${host}`),
+        events.map((e) => `${JSON.stringify(e)}\n`).join(""),
+      );
+    },
+    // rex events ends once it has replayed its lines, as when the host
+    // drops off the network.
+    streamsEnd() {
+      writeFileSync(join(dirs.state, "streams-end"), "");
+    },
+    // The message of each notification shown, in order.
+    notifications() {
+      const file = join(dirs.state, "notifications");
+      if (!existsSync(file)) return [];
+      return readFileSync(file, "utf8").split("\n").filter(Boolean);
+    },
+    // The record of shares, ~/.config/agent-browser/shares, one string per
+    // line.
+    shares() {
+      const file = join(pluginDir, "shares");
+      if (!existsSync(file)) return [];
+      return readFileSync(file, "utf8").split("\n").filter(Boolean);
+    },
     // rex prints this message and fails.
     rexFails(message) {
       writeFileSync(join(dirs.state, "rex-error"), `${message}\n`);
@@ -305,12 +360,13 @@ export function world() {
     },
     // Starts a script as run() would, without waiting for it. Resolves the
     // child and a promise of its result, in the shape run() returns.
-    start(script, args = [], env = {}) {
-      const child = spawn(
-        resolve(SCRIPTS, script),
-        args,
-        spawnOptions(dirs, env),
-      );
+    // With opts.detached, the child leads its own process group, so the
+    // test can stop it and everything it started at once.
+    start(script, args = [], env = {}, opts = {}) {
+      const child = spawn(resolve(SCRIPTS, script), args, {
+        ...spawnOptions(dirs, env),
+        ...opts,
+      });
       return { child, exited: exited(child) };
     },
     // Starts each [script, args, env] call at once, as run() would, and
@@ -369,4 +425,34 @@ function exited(child) {
 function psShows(state, columns, lines) {
   writeFileSync(join(state, "ps-columns"), columns);
   writeFileSync(join(state, "ps"), lines.map((l) => `${l}\n`).join(""));
+}
+
+// The event rex events --all --json prints when a block on the host prints
+// a terminal notification, in the shape silver's stream showed on
+// 2026-12-12.
+export function notificationEvent(session, title, body) {
+  return {
+    type: "session_event",
+    payload: {
+      session_id: session,
+      event: {
+        type: "block_event",
+        payload: {
+          block_id: "block:0000",
+          creator_name: "com.superlogical.terminal",
+          name: "desktop_notification",
+          payload: { title, body },
+        },
+      },
+    },
+  };
+}
+
+// Polls until check() returns true, or fails after the timeout.
+export async function eventually(check, what, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((done) => setTimeout(done, 50));
+  }
 }
