@@ -150,6 +150,8 @@ export function world() {
     writeFileSync(path, `#!/usr/bin/env bash\n${unexpected}\n${body}\n`);
     chmodSync(path, 0o755);
   }
+  // The plugin's own folder, where the registry and its lock live.
+  const pluginDir = join(dirs.home, ".config", "agent-browser");
   return {
     ...dirs,
     sidecar(json) {
@@ -250,22 +252,20 @@ export function world() {
     // The port registry, ~/.config/agent-browser/ports: one "<port> <profile>" line
     // per repo.
     registryHolds(...lines) {
-      mkdirSync(join(dirs.home, ".config", "agent-browser"), {
-        recursive: true,
-      });
+      mkdirSync(pluginDir, { recursive: true });
       writeFileSync(
-        join(dirs.home, ".config", "agent-browser", "ports"),
+        join(pluginDir, "ports"),
         lines.map((l) => `${l}\n`).join(""),
       );
     },
     // The directory a ports run holds while it reads and writes the registry.
-    lockDir: join(dirs.home, ".config", "agent-browser", "ports.lock"),
+    lockDir: join(pluginDir, "ports.lock"),
     // A lock left behind by a ports run that was killed.
     leftOverLock() {
       mkdirSync(this.lockDir, { recursive: true });
     },
     registry() {
-      const file = join(dirs.home, ".config", "agent-browser", "ports");
+      const file = join(pluginDir, "ports");
       if (!existsSync(file)) return [];
       return readFileSync(file, "utf8").split("\n").filter(Boolean);
     },

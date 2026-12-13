@@ -82,9 +82,9 @@ scratch_profile() {
   real=$(real_dir "$given") || return 1
   case $(basename "$real") in chrome-*) ;; *) return 1 ;; esac
   [ "$(basename "$(dirname "$real")")" = scratchpad ] || return 1
-  local profiles
-  if profiles=$(real_dir "$plugin_dir"); then
-    case $real in "$profiles"/*) return 1 ;; esac
+  local plugin_real
+  if plugin_real=$(real_dir "$plugin_dir"); then
+    case $real in "$plugin_real"/*) return 1 ;; esac
   fi
   echo "$real"
 }
