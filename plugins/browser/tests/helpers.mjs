@@ -123,8 +123,10 @@ if [ "\${1:-}" = run ] && [ -e "$STUB_STATE/rex-blocks" ]; then
   exit 0
 fi
 if [ -e "$STUB_STATE/rex-runs" ]; then
-  # A forward says where it listens, once it listens.
-  [[ " $* " != *" forward "* ]] || echo "127.0.0.1:0"
+  # A forward says where it listens, once it listens, unless the test
+  # makes it hang.
+  [[ " $* " != *" forward "* ]] || [ -e "$STUB_STATE/forward-hangs" ] ||
+    echo "127.0.0.1:0"
   stopped() {
     echo "stopped by $1" >>"$STUB_STATE/rex.log"
     kill "$sleeper"
@@ -139,12 +141,12 @@ fi
 [ -e "$STUB_STATE/rex-error" ] || exit 0
 cat "$STUB_STATE/rex-error" >&2
 exit 1`,
-  // Logs its arguments, one per line, with a blank line after each call.
-  // When the test allows it, Chrome comes up on the port it was given.
   // Logs the message of each notification, one per line. The message is
   // the last argument, as share-watcher passes it.
   osascript: `
 echo "\${!#}" >>"$STUB_STATE/notifications"`,
+  // Logs its arguments, one per line, with a blank line after each call.
+  // When the test allows it, Chrome comes up on the port it was given.
   open: `
 printf '%s\\n' "$@" >>"$STUB_STATE/open.log"
 echo >>"$STUB_STATE/open.log"
@@ -273,6 +275,10 @@ export function world() {
       const file = join(pluginDir, "shares");
       if (!existsSync(file)) return [];
       return readFileSync(file, "utf8").split("\n").filter(Boolean);
+    },
+    // rex forward keeps running but never says where it listens.
+    forwardHangs() {
+      writeFileSync(join(dirs.state, "forward-hangs"), "");
     },
     // rex prints this message and fails.
     rexFails(message) {

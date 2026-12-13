@@ -31,6 +31,8 @@ On the other Mac, set `AGENT_BROWSER_SHARED_FROM` to the sharing Mac's name. Whe
 
 For the sharing Mac's Chrome, `connect --request` asks for it without you touching that Mac. It opens a short Rex block on this Mac that prints a terminal notification titled `share-request`, with the body `<chromeProfile> <cdp port>` from `agent-browser.json`. A watcher on the sharing Mac reads the notification from this Mac's Rex events, over the connection the sharing Mac already holds, and forwards its Chrome. `connect` waits about 30 seconds for the port to answer. If it never does, `connect` stops with exit 9: check the sharing Mac's notification, or run `browser-share` there by hand. When no Rex server runs on this Mac to carry the request, it stops with exit 10.
 
+The watcher is `share-watcher`, and it runs on the sharing Mac. It answers only what `~/.config/agent-browser/share-allowlist` grants: one `<host> <chromeProfile>` line per grant, where the host is its Rex label as `rex hosts` lists it. It streams each named host's Rex events, and streams a host again 10 seconds after its stream ends, such as after the Mac sleeps. For each allowed request it opens the profile's Chrome on a port from the registry, or reuses the one already running, and forwards it to the requested port in the session the request came from. It shows a macOS notification for each share, refusal and failure. It appends each share to `~/.config/agent-browser/shares`, with whether it started that Chrome.
+
 `connect` prints the mode and the exact `agent-browser` command for it. That command uses `pnpm exec agent-browser` when the repo's `package.json` lists `agent-browser` in `dependencies` or `devDependencies`, and the global `agent-browser` otherwise.
 
 ## Set up a repo

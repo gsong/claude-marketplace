@@ -23,6 +23,10 @@ record=$plugin_dir/shares
 # How long to wait before streaming a host again, in seconds. A stream ends
 # when this Mac sleeps or the host is unreachable.
 retry_seconds=${SHARE_WATCHER_RETRY_SECONDS:-10}
+# How long a forward may take to say where it listens, in seconds. A host's
+# requests wait in line behind it, so a forward that hangs must not block
+# them for good.
+forward_wait_seconds=${SHARE_WATCHER_FORWARD_WAIT_SECONDS:-30}
 
 main() {
   local hosts host
@@ -100,39 +104,54 @@ share() {
   fi
   local chrome_port started
   if ! chrome_port=$("$here/ports" claim "$name" 2>&1); then
-    notify "Could not share Chrome on profile $name with $host: $chrome_port"
+    could_not_share "$chrome_port"
     return 0
   fi
   # open_chrome prints the reason in place of yes or no when it fails.
   if ! started=$(open_chrome "$chrome_port" "$profiles_dir/$name"); then
-    notify "Could not share Chrome on profile $name with $host: $started"
+    could_not_share "$started"
     return 0
   fi
   if ! forward "$host" "$session" "$port" "$chrome_port"; then
-    notify "Could not share Chrome on profile $name with $host: $forward_error"
+    could_not_share "$forward_error"
     return 0
   fi
   echo "$host $name $port $chrome_port $forward_pid $started" >>"$record"
   notify "Shared Chrome on profile $name with $host."
 }
 
+# Says why share could not share. Reads share's host and name.
+could_not_share() {
+  notify "Could not share Chrome on profile $name with $host: $1"
+}
+
 # Forwards this Mac's port to the host's port, in the session, and leaves
 # the forward running. Sets forward_pid once rex says where the forward
 # listens. Fails, with rex's last error line in forward_error, when rex exits
-# first. Call it directly, not in $(...), so both reach the caller.
+# first, or stops the forward when rex says nothing for forward_wait_seconds.
+# Call it directly, not in $(...), so both reach the caller.
 forward() {
-  local host=$1 session=$2 port=$3 chrome_port=$4 out err
+  local host=$1 session=$2 port=$3 chrome_port=$4 out err tries
   out=$(mktemp) err=$(mktemp)
   # rex gives up on a host after 10s by default. Over a slow network, rex
   # needs 10 to 14s to reach the host, as browser-share found.
   rex --timeout 30s -S "$host" forward share -s "$session" --port "$port" "$chrome_port" >"$out" 2>"$err" &
   forward_pid=$!
+  # The loop below checks every 0.2s.
+  tries=$(awk -v s="$forward_wait_seconds" 'BEGIN { print int(s * 5) }')
   until [ -s "$out" ]; do
     if ! kill -0 "$forward_pid" 2>/dev/null; then
       forward_error=$(tail -n 1 "$err")
       rm -f "$out" "$err"
       return 1
     fi
+    if [ "$tries" -le 0 ]; then
+      kill "$forward_pid" 2>/dev/null || true
+      forward_error="rex did not say where the forward listens within $forward_wait_seconds seconds, so the watcher stopped it."
+      rm -f "$out" "$err"
+      return 1
+    fi
+    tries=$((tries - 1))
     sleep 0.2
   done
   rm -f "$out" "$err"
@@ -181,7 +200,8 @@ shared() {
 # more. The name becomes a directory, so it passes check_name.
 request_ok() {
   [ -z "$3" ] && check_name "$1" || return 1
-  case $2 in "" | *[!0123456789]*) return 1 ;; esac
+  # A leading 0 would reach rex as written, so refuse it too.
+  case $2 in "" | 0* | *[!0123456789]*) return 1 ;; esac
   [ "$2" -ge 1024 ] && [ "$2" -le 65535 ]
 }
 

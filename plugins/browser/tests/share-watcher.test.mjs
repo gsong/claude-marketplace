@@ -88,6 +88,7 @@ for (const [what, body] of [
   ["extra words", "sahaj 10106 --headless"],
   ["a port that is not a number", "sahaj 10106x"],
   ["no port", "sahaj"],
+  ["a port with a leading zero", "sahaj 010106"],
 ]) {
   test(`refuses a request with ${what}, even when the allowlist names it`, async () => {
     const w = world();
@@ -192,6 +193,24 @@ test("says the share failed, with rex's reason, when the forward cannot listen o
   await eventually(() => w.notifications().length > 0, "the notification");
   assert.match(w.notifications()[0], /could not share/i);
   assert.match(w.notifications()[0], /address already in use/);
+  assert.deepEqual(w.shares(), []);
+});
+
+test("stops a forward that never says where it listens, and says the share failed", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.chromeStartsOnOpen();
+  w.rexRunsUntilStopped();
+  w.forwardHangs();
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w, { SHARE_WATCHER_FORWARD_WAIT_SECONDS: "0.4" });
+  await eventually(() => w.notifications().length > 0, "the notification");
+  assert.match(w.notifications()[0], /could not share/i);
+  assert.match(w.notifications()[0], /within 0.4 seconds/);
+  await eventually(
+    () => w.rexCalls().includes("stopped by TERM"),
+    "the forward to stop",
+  );
   assert.deepEqual(w.shares(), []);
 });
 
