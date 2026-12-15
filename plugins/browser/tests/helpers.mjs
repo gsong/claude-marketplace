@@ -1,7 +1,7 @@
 // Shared by the script suites. Not a test file: CI runs *.test.mjs only.
 //
 // Each test runs a script as a subprocess with stand-ins for the commands
-// that touch the Mac: uname, curl, ps and open, plus mise and rex. The stand-ins read and write
+// that touch the Mac: uname, curl, ps, lsof and open, plus mise and rex. The stand-ins read and write
 // a state directory, so a test decides which ports answer and which Chrome
 // processes ps lists, then reads back what open was asked to start.
 
@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -67,15 +68,41 @@ esac`,
   // Lists the processes the test set up, when asked for the columns the test
   // wrote them in. A list with no processes looks the same in any columns.
   // Asked for one PID's command line, it asks the real ps: the PIDs a test
-  // hands a script belong to real processes the test started.
+  // hands a script belong to real processes the test started. A list of
+  // fake-chrome processes answers in both column sets, as real ps does.
   ps: `
 if [ $# -eq 5 ] && [ "$1 $2 $3 $4" = "-ww -o command= -p" ]; then
   exec /bin/ps "$@"
 fi
 [ $# -eq 2 ] && [ "$1" = -axo ] || unexpected "$@"
 [ -e "$STUB_STATE/ps" ] || exit 0
-[ "$2" = "$(cat "$STUB_STATE/ps-columns")" ] || unexpected "$@"
+columns=$(cat "$STUB_STATE/ps-columns")
+if [ "$2" = command= ] && [ -e "$STUB_STATE/ps-real" ]; then
+  cut -d' ' -f2- "$STUB_STATE/ps"
+  exit 0
+fi
+[ "$2" = "$columns" ] || unexpected "$@"
 cat "$STUB_STATE/ps"`,
+  // Stands in for a Chrome browser process on the port and profile
+  // directory: ps lists it with its PID, and its port answers. TERM quits it,
+  // as it quits Chrome, and takes it off the list and the port down.
+  "fake-chrome": `
+port=$1 profile=$2
+echo "$$ ${CHROME} --remote-debugging-port=$port --user-data-dir=$profile" >>"$STUB_STATE/ps"
+echo pid=,command= >"$STUB_STATE/ps-columns"
+touch "$STUB_STATE/ps-real"
+echo up >"$STUB_STATE/port-$port"
+quit() {
+  grep -v "^$$ " "$STUB_STATE/ps" >"$STUB_STATE/ps.$$" || true
+  mv -f "$STUB_STATE/ps.$$" "$STUB_STATE/ps"
+  rm -f "$STUB_STATE/port-$port"
+  kill "$sleeper"
+  exit 0
+}
+trap quit TERM
+sleep 600 &
+sleeper=$!
+wait "$sleeper"`,
   // Knows one call: the question setup asks about the browser:start task. It
   // answers with the task the test set, fails with the message the test set,
   // or, by default, finds no task, as real mise does.
@@ -148,15 +175,35 @@ fi
 [ -e "$STUB_STATE/rex-error" ] || exit 0
 cat "$STUB_STATE/rex-error" >&2
 exit 1`,
+  // Knows one question: which processes hold a TCP connection to the port.
+  // Lists one PID when the test connected a client to the port, and fails
+  // with no output otherwise, as lsof does when it finds nothing.
+  lsof: `
+args='^-nP -t -iTCP:([0-9]+) -sTCP:ESTABLISHED$'
+[[ $* =~ $args ]] || unexpected "$@"
+[ -e "$STUB_STATE/client-\${BASH_REMATCH[1]}" ] || exit 1
+echo 4242`,
   // Logs the message of each notification, one per line. The message is
   // the last argument, as share-watcher passes it.
   osascript: `
 echo "\${!#}" >>"$STUB_STATE/notifications"`,
   // Logs its arguments, one per line, with a blank line after each call.
-  // When the test allows it, Chrome comes up on the port it was given.
+  // When the test allows it, Chrome comes up on the port it was given. When
+  // the test asks for a Chrome process, a fake-chrome runs on that port and
+  // profile directory instead.
   open: `
 printf '%s\\n' "$@" >>"$STUB_STATE/open.log"
 echo >>"$STUB_STATE/open.log"
+if [ -e "$STUB_STATE/open-runs-chrome" ]; then
+  for arg; do
+    case $arg in
+      --remote-debugging-port=*) port=\${arg#*=} ;;
+      --user-data-dir=*) profile=\${arg#*=} ;;
+    esac
+  done
+  fake-chrome "$port" "$profile" </dev/null >/dev/null 2>&1 &
+  exit 0
+fi
 [ -e "$STUB_STATE/open-starts" ] || exit 0
 for arg; do
   case $arg in --remote-debugging-port=*) echo up >"$STUB_STATE/port-\${arg#*=}" ;; esac
@@ -210,6 +257,21 @@ export function world() {
     },
     chromeStartsOnOpen() {
       writeFileSync(join(dirs.state, "open-starts"), "");
+    },
+    // open starts a fake-chrome: a real process that ps lists as Chrome, on
+    // the port and profile directory open was given.
+    chromeRunsOnOpen() {
+      writeFileSync(join(dirs.state, "open-runs-chrome"), "");
+    },
+    // Starts a fake-chrome on the port and profile directory, as when the
+    // user opens Chrome there. Resolves the child once ps lists it.
+    chromeRuns(port, profileDir) {
+      const child = spawn(join(dirs.bin, "fake-chrome"), [port, profileDir], {
+        ...spawnOptions(dirs, {}),
+        detached: true,
+        stdio: "ignore",
+      });
+      return child;
     },
     // mise finds a browser:start task, defined in the file at source. A
     // file task is a script of its own; any other task sits in a config
@@ -282,6 +344,14 @@ export function world() {
       const file = join(pluginDir, "shares");
       if (!existsSync(file)) return [];
       return readFileSync(file, "utf8").split("\n").filter(Boolean);
+    },
+    // A client connects to the port, as an agent's connection through a
+    // forward does.
+    clientConnects(port) {
+      writeFileSync(join(dirs.state, `client-${port}`), "");
+    },
+    clientLeaves(port) {
+      rmSync(join(dirs.state, `client-${port}`), { force: true });
     },
     // rex ignores TERM, so only KILL stops it.
     rexIgnoresTerm() {

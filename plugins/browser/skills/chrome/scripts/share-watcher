@@ -8,6 +8,8 @@
 # the host never connects back. For a request, it opens the profile's Chrome
 # on a port from this Mac's registry, and forwards that port to the
 # requested port on the host, in the Rex session the request came from.
+# Once a shared Chrome has had no client for idle_seconds, it closes that
+# Chrome's forwards, and quits the Chrome if it started it.
 set -euo pipefail
 
 here=$(dirname "${BASH_SOURCE[0]}")
@@ -16,9 +18,9 @@ here=$(dirname "${BASH_SOURCE[0]}")
 
 allowlist=$plugin_dir/share-allowlist
 # The record of shares: one line per forward the watcher opened, as
-# "<host> <profile> <host port> <this Mac's port> <forward PID> <started>".
-# started is yes when the watcher opened the Chrome, and no when it found
-# the Chrome already running.
+# "<host> <profile> <host port> <this Mac's port> <forward PID> <Chrome PID>".
+# The Chrome PID is - when the watcher found the Chrome already running: only
+# a Chrome the watcher started has its PID here.
 record=$plugin_dir/shares
 # A process holds this directory while it writes the record. Each host's
 # stream runs in its own process, and each may write the record. mkdir makes
@@ -34,9 +36,19 @@ forward_wait_seconds=${SHARE_WATCHER_FORWARD_WAIT_SECONDS:-30}
 # How long a stopped forward may take to end, in seconds, before the watcher
 # kills it. The next forward needs the host's port the old one holds.
 stop_wait_seconds=${SHARE_WATCHER_STOP_WAIT_SECONDS:-5}
+# How long a shared Chrome may go with no client connected, in seconds,
+# before the watcher closes its forwards and quits it, if it started it.
+idle_seconds=${SHARE_WATCHER_IDLE_SECONDS:-1800}
+# How often the watcher looks for connected clients, in seconds.
+idle_check_seconds=${SHARE_WATCHER_IDLE_CHECK_SECONDS:-60}
+# share leaves a file here, named by this Mac's port, for each request it
+# answers. The idle loop then counts that Chrome's idle time from 0 again.
+asked_dir=$plugin_dir/shares-asked
 
 main() {
   local hosts host
+  check_idle_setting SHARE_WATCHER_IDLE_SECONDS "$idle_seconds"
+  check_idle_setting SHARE_WATCHER_IDLE_CHECK_SECONDS "$idle_check_seconds"
   hosts=$(served_hosts)
   if [ -z "$hosts" ]; then
     echo "$allowlist grants no profile to any host, so there is nothing to watch. Write one \"<host> <chromeProfile>\" line per grant, such as: sahaj sahaj. The host is its Rex label, as rex hosts lists it." >&2
@@ -45,11 +57,21 @@ main() {
   # Only one watcher runs, and no host's stream has started yet, so a lock
   # here was left by a watcher that was killed.
   rmdir "$record_lock" 2>/dev/null || true
+  mkdir -p "$asked_dir"
   forget_ended_shares
+  watch_idle &
   for host in $hosts; do
     watch_host "$host" &
   done
   wait
+}
+
+# Stops the watcher, naming the setting, when its value is not a number of
+# seconds above 0.
+check_idle_setting() {
+  awk -v v="$2" 'BEGIN { exit !(v ~ /^[0-9]*\.?[0-9]+$/ && v + 0 > 0) }' && return 0
+  echo "$1 is \"$2\". Set it to a number of seconds above 0, such as 1800." >&2
+  exit 1
 }
 
 # Prints each host the allowlist names, once. Lines starting with # are
@@ -76,6 +98,72 @@ watch_host() {
     stream "$1" || true
     sleep "$retry_seconds"
   done
+}
+
+# Every idle_check_seconds, looks for clients on each shared Chrome's port,
+# and closes each share whose Chrome has had none for idle_seconds. Keeps
+# "<port> <checks with no client>" lines in quiet, for the ports the record
+# holds.
+watch_idle() {
+  local quiet="" now port count checks
+  # The number of checks in a row with no client that makes a Chrome idle:
+  # idle_seconds / idle_check_seconds, rounded up. The tolerance keeps
+  # 1.1 / 0.1, which comes out as 11.000000000000002, at 11.
+  checks=$(awk -v i="$idle_seconds" -v c="$idle_check_seconds" \
+    'BEGIN { n = i / c; k = int(n); if (n - k > 1e-9) k++; print (k < 1) ? 1 : k }')
+  while true; do
+    sleep "$idle_check_seconds"
+    now=""
+    for port in $(shared_ports); do
+      count=0
+      if [ -e "$asked_dir/$port" ]; then
+        rm -f "$asked_dir/$port"
+      elif ! clients_connected "$port"; then
+        count=$(echo "$quiet" | awk -v port="$port" '$1 == port { print $2 }')
+        count=$((${count:-0} + 1))
+      fi
+      if [ "$count" -ge "$checks" ]; then
+        close_shares "$port"
+      else
+        now+="$port $count"$'\n'
+      fi
+    done
+    quiet=$now
+  done
+}
+
+# Prints each port of this Mac that the record shares, once.
+shared_ports() {
+  [ ! -f "$record" ] || awk '{ print $4 }' "$record" | sort -u
+}
+
+# Succeeds when a client holds a connection to the port. Each rex forward
+# opens its own connection to Chrome per client, and holds none while no
+# client uses it.
+clients_connected() {
+  [ -n "$(lsof -nP -t -iTCP:"$1" -sTCP:ESTABLISHED 2>/dev/null)" ]
+}
+
+# Closes each share of this Mac's port: stops its forward, quits its Chrome
+# when the watcher started it, and drops its line from the record.
+close_shares() {
+  local port=$1 line host name host_port pid chrome_pid
+  while read -r line; do
+    read -r host name host_port _ pid chrome_pid <<<"$line"
+    ! forward_runs "$pid" "$host" "$host_port" "$port" || stop_forward "$pid"
+    [ "$chrome_pid" = - ] || quit_chrome "$chrome_pid" "$port" "$profiles_dir/$name"
+    # A line left in the record is closed again on the next check. Failing
+    # here would end the idle loop for good.
+    with_record_lock drop_share "$line" || true
+  done < <(awk -v port="$port" '$4 == port' "$record")
+}
+
+# Quits the Chrome with the PID, but only while ps shows that PID as the
+# Chrome on the port and profile directory. Its PID may have passed to
+# another process, or the user may run their own Chrome there now.
+quit_chrome() {
+  [ "$(chrome_pid_on "$2" "$3")" = "$1" ] || return 0
+  kill "$1" 2>/dev/null || true
 }
 
 # Reads the host's events and answers each share request, until the stream
@@ -109,24 +197,26 @@ share() {
     return 0
   fi
   if shared "$host" "$name" "$port"; then
+    touch "$asked_dir/$shared_port"
     notify "Chrome on profile $name is already shared with $host on port $port."
     return 0
   fi
-  local chrome_port started
+  local chrome_port chrome_pid
   if ! chrome_port=$("$here/ports" claim "$name" 2>&1); then
     could_not_share "$chrome_port"
     return 0
   fi
-  # open_chrome prints the reason in place of yes or no when it fails.
-  if ! started=$(open_chrome "$chrome_port" "$profiles_dir/$name"); then
-    could_not_share "$started"
+  # open_chrome prints the reason in place of a PID when it fails.
+  if ! chrome_pid=$(open_chrome "$chrome_port" "$profiles_dir/$name"); then
+    could_not_share "$chrome_pid"
     return 0
   fi
   if ! forward "$host" "$session" "$port" "$chrome_port"; then
     could_not_share "$forward_error"
     return 0
   fi
-  with_record_lock add_share "$host $name $port $chrome_port $forward_pid $started"
+  touch "$asked_dir/$chrome_port"
+  with_record_lock add_share "$host $name $port $chrome_port $forward_pid $chrome_pid"
   notify "Shared Chrome on profile $name with $host."
 }
 
@@ -167,9 +257,11 @@ forward() {
   rm -f "$out" "$err"
 }
 
-# Makes sure the profile's Chrome runs on the port, and prints yes when this
-# call opened it, or no when it already ran. Never quits a Chrome. Fails,
-# with the reason on stdout, when the port leads to anything else.
+# Makes sure the profile's Chrome runs on the port. Prints the Chrome's PID
+# when this call opened it, or - when it already ran. Also prints - when ps
+# does not show the Chrome it opened, so the watcher never quits it. Never
+# quits a Chrome. Fails, with the reason on stdout, when the port leads to
+# anything else.
 open_chrome() {
   local port=$1 profile=$2 chrome holder
   if chrome_answers "$port"; then
@@ -183,7 +275,7 @@ open_chrome() {
       echo "the Chrome on port $port uses the profile $holder, not $profile."
       return 1
     fi
-    echo no
+    echo -
     return 0
   fi
   chrome_open "$port" "$profile"
@@ -191,11 +283,21 @@ open_chrome() {
     echo "Chrome did not answer on port $port within $chrome_wait_seconds seconds."
     return 1
   fi
-  echo yes
+  chrome_pid_on "$port" "$profile" || echo -
+}
+
+# Prints the PID of the Chrome browser process on the port and profile
+# directory, or fails when ps shows none.
+chrome_pid_on() {
+  local pid
+  pid=$(chrome_processes pid=,command= | lines_with_flag "--remote-debugging-port=$1" |
+    lines_with_flag "--user-data-dir=$2" "--user-data-dir=$2/" | awk 'NR == 1 { print $1 }')
+  [ -n "$pid" ] && echo "$pid"
 }
 
 # Succeeds when a live share already serves the profile to the host's port:
-# its forward still runs, and its Chrome answers. A line whose share ended
+# its forward still runs, and its Chrome answers. Then sets shared_port to
+# that Chrome's port on this Mac. A line whose share ended
 # leaves the record. When the forward runs but its Chrome quit, as when
 # someone quits the shared Chrome, shared stops that forward first, so share
 # can open the Chrome and forward it again.
@@ -205,7 +307,10 @@ shared() {
   while read -r line; do
     read -r _ _ _ chrome_port pid _ <<<"$line"
     if forward_runs "$pid" "$host" "$port" "$chrome_port"; then
-      ! chrome_answers "$chrome_port" || return 0
+      if chrome_answers "$chrome_port"; then
+        shared_port=$chrome_port
+        return 0
+      fi
       stop_forward "$pid"
     fi
     with_record_lock drop_share "$line"
