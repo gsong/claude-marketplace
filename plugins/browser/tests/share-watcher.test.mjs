@@ -145,6 +145,7 @@ function earlierShare(w, chromePort = 10100) {
   return fwd;
 }
 
+// The record of shares holds these lines.
 function recordHolds(w, ...lines) {
   writeFileSync(
     join(w.home, ".config", "agent-browser", "shares"),
@@ -152,6 +153,7 @@ function recordHolds(w, ...lines) {
   );
 }
 
+// Whether a process with the PID runs.
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
