@@ -402,10 +402,15 @@ export function world() {
   };
 }
 
-// The scripts read AGENT_BROWSER_CDP to tell the container from the Mac, so
-// a test sets it or leaves it unset, whatever the shell running the tests has.
+// The scripts read AGENT_BROWSER_CDP to tell the container from the Mac, and
+// AGENT_BROWSER_SHARED_FROM to look for Shared Chrome. A test sets each one
+// or leaves it unset, whatever the shell running the tests has.
 function spawnOptions(dirs, env) {
-  const { AGENT_BROWSER_CDP: _, ...inherited } = process.env;
+  const {
+    AGENT_BROWSER_CDP: _cdp,
+    AGENT_BROWSER_SHARED_FROM: _sharedFrom,
+    ...inherited
+  } = process.env;
   return {
     cwd: dirs.cwd,
     env: {
