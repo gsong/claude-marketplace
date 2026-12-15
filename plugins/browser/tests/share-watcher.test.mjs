@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
@@ -153,6 +153,16 @@ function recordHolds(w, ...lines) {
   );
 }
 
+// The PIDs of the Chrome processes ps lists.
+const chromePids = (w) => {
+  const file = join(w.state, "ps");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => Number(l.split(" ")[0]));
+};
+
 // Whether a process with the PID runs.
 const alive = (pid) => {
   try {
@@ -167,7 +177,7 @@ test("shares again when an earlier share's forward runs but its Chrome quit: sto
   const w = world();
   w.allowlistHolds("sahaj sahaj");
   w.registryHolds("10100 sahaj");
-  w.chromeStartsOnOpen();
+  w.chromeRunsOnOpen();
   w.rexRunsUntilStopped();
   const old = earlierShare(w);
   await eventually(() => forwards(w).length === 1, "the earlier forward");
@@ -183,7 +193,7 @@ test("shares again when an earlier share's forward runs but its Chrome quit: sto
       w.shares().length === 1 && !w.shares()[0].includes(` ${old.child.pid} `),
     "the record to hold only the new share",
   );
-  assert.match(w.shares()[0], /^sahaj sahaj 10106 10100 \d+ yes$/);
+  assert.match(w.shares()[0], /^sahaj sahaj 10106 10100 \d+ \d+$/);
   await eventually(() => w.notifications().length > 0, "the notification");
   assert.match(w.notifications()[0], /^Shared Chrome/);
 });
@@ -227,18 +237,21 @@ test("never signals a process that took an earlier share's PID: drops that share
   assert.equal(w.openCalls().length, 1);
 });
 
-test("records each share, and that the watcher started its Chrome", async () => {
+test("records each share, with the PID of the Chrome the watcher started", async () => {
   const w = world();
   w.allowlistHolds("sahaj sahaj");
-  w.chromeStartsOnOpen();
+  w.chromeRunsOnOpen();
   w.rexRunsUntilStopped();
   w.hostSends("sahaj", request("sahaj 10106"));
   watch(w);
   await eventually(() => w.shares().length > 0, "the record");
-  assert.match(w.shares()[0], /^sahaj sahaj 10106 10100 \d+ yes$/);
+  const [, chromePid] = w
+    .shares()[0]
+    .match(/^sahaj sahaj 10106 10100 \d+ (\d+)$/);
+  assert.ok(chromePids(w).includes(Number(chromePid)), w.shares()[0]);
 });
 
-test("shares a Chrome already open on the profile, without opening another, and records that it did not start it", async () => {
+test("shares a Chrome already open on the profile, without opening another, and records no Chrome PID for it", async () => {
   const w = world();
   w.allowlistHolds("sahaj sahaj");
   w.registryHolds("10100 sahaj");
@@ -251,7 +264,7 @@ test("shares a Chrome already open on the profile, without opening another, and 
   watch(w);
   await eventually(() => w.shares().length > 0, "the record");
   assert.deepEqual(w.openCalls(), []);
-  assert.match(w.shares()[0], /^sahaj sahaj 10106 10100 \d+ no$/);
+  assert.match(w.shares()[0], /^sahaj sahaj 10106 10100 \d+ -$/);
   assert.equal(forwards(w).length, 1);
 });
 
@@ -271,6 +284,188 @@ test("does not share when another profile's Chrome holds the profile's port", as
   assert.match(w.notifications()[0], /personal/);
   assert.deepEqual(w.openCalls(), []);
   assert.deepEqual(forwards(w), []);
+});
+
+// The idle rule, sped up: a check every 0.2s, and 0.6s with no client
+// counts as idle.
+const IDLE = {
+  SHARE_WATCHER_IDLE_SECONDS: "0.6",
+  SHARE_WATCHER_IDLE_CHECK_SECONDS: "0.2",
+};
+
+const chromePidOf = (line) => Number(line.split(" ")[5]);
+
+test("quits a Chrome it started once no client has connected to it for the idle time, and stops its forward", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.chromeRunsOnOpen();
+  w.rexRunsUntilStopped();
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w, IDLE);
+  await eventually(() => w.shares().length === 1, "the record");
+  const chrome = chromePidOf(w.shares()[0]);
+  await eventually(() => !alive(chrome), "Chrome to quit");
+  await eventually(
+    () => w.rexCalls().includes("stopped by TERM"),
+    "the forward to stop",
+  );
+  await eventually(() => w.shares().length === 0, "the record to empty");
+});
+
+// A process that runs until the test ends, as the user's Chrome, or a
+// program that took a PID the record holds.
+function runsUntilTestEnds(child) {
+  running.push({
+    child,
+    exited: new Promise((done) => child.on("close", done)),
+  });
+  return child;
+}
+
+const PROFILE_DIR = (w) => `${w.home}/.config/agent-browser/profiles/sahaj`;
+
+test("keeps a Chrome alive while a client is connected to it, and quits it once the client leaves for the idle time", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.chromeRunsOnOpen();
+  w.rexRunsUntilStopped();
+  w.clientConnects(10100);
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w, IDLE);
+  await eventually(() => w.shares().length === 1, "the record");
+  const chrome = chromePidOf(w.shares()[0]);
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.ok(alive(chrome), "Chrome still runs");
+  assert.equal(w.shares().length, 1);
+  assert.ok(!w.rexCalls().includes("stopped by TERM"));
+  w.clientLeaves(10100);
+  await eventually(() => !alive(chrome), "Chrome to quit");
+});
+
+test("never quits a Chrome it did not start: closes only its forward once no client is connected", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.registryHolds("10100 sahaj");
+  w.rexRunsUntilStopped();
+  const chrome = runsUntilTestEnds(w.chromeRuns(10100, PROFILE_DIR(w)));
+  await eventually(() => w.isUp(10100), "the user's Chrome");
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w, IDLE);
+  await eventually(() => w.shares().length === 1, "the record");
+  assert.match(w.shares()[0], / -$/);
+  await eventually(
+    () => w.rexCalls().includes("stopped by TERM"),
+    "the forward to stop",
+  );
+  await eventually(() => w.shares().length === 0, "the record to empty");
+  assert.ok(alive(chrome.pid), "the user's Chrome still runs");
+});
+
+test("never quits a Chrome the user started after the watcher's Chrome quit, on the same profile and port", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.registryHolds("10100 sahaj");
+  w.rexRunsUntilStopped();
+  const chrome = runsUntilTestEnds(w.chromeRuns(10100, PROFILE_DIR(w)));
+  await eventually(() => w.isUp(10100), "the user's Chrome");
+  const old = earlierShare(w);
+  await eventually(() => forwards(w).length === 1, "the earlier forward");
+  // No process has PID 99999999: the Chrome the watcher started quit.
+  recordHolds(w, `sahaj sahaj 10106 10100 ${old.child.pid} 99999999`);
+  watch(w, IDLE);
+  await eventually(() => !alive(old.child.pid), "the forward to stop");
+  await eventually(() => w.shares().length === 0, "the record to empty");
+  assert.ok(alive(chrome.pid), "the user's Chrome still runs");
+});
+
+test("never signals a process that took the PID of the Chrome it started", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.registryHolds("10100 sahaj");
+  w.rexRunsUntilStopped();
+  const other = runsUntilTestEnds(spawn("sleep", ["30"], { detached: true }));
+  const old = earlierShare(w);
+  await eventually(() => forwards(w).length === 1, "the earlier forward");
+  recordHolds(w, `sahaj sahaj 10106 10100 ${old.child.pid} ${other.pid}`);
+  watch(w, IDLE);
+  await eventually(() => !alive(old.child.pid), "the forward to stop");
+  await eventually(() => w.shares().length === 0, "the record to empty");
+  assert.ok(alive(other.pid), "the other process still runs");
+});
+
+test("closes the forward of a Chrome that is gone, and drops its line", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.registryHolds("10100 sahaj");
+  w.rexRunsUntilStopped();
+  const old = earlierShare(w);
+  await eventually(() => forwards(w).length === 1, "the earlier forward");
+  recordHolds(w, `sahaj sahaj 10106 10100 ${old.child.pid} 99999999`);
+  watch(w, IDLE);
+  await eventually(() => !alive(old.child.pid), "the forward to stop");
+  await eventually(() => w.shares().length === 0, "the record to empty");
+});
+
+test("starts Chrome again for a request after it quit an idle Chrome", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.chromeRunsOnOpen();
+  w.rexRunsUntilStopped();
+  w.streamsEnd();
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w, IDLE);
+  await eventually(() => w.shares().length === 1, "the record");
+  const chrome = chromePidOf(w.shares()[0]);
+  await eventually(() => !alive(chrome), "Chrome to quit");
+  await eventually(() => w.shares().length === 0, "the record to empty");
+  w.hostSends("sahaj", request("sahaj 10106"));
+  await eventually(() => w.openCalls().length === 2, "Chrome to open again");
+  await eventually(
+    () =>
+      w.notifications().filter((n) => /^Shared Chrome/.test(n)).length === 2,
+    "the second share",
+  );
+});
+
+test("counts a Chrome's idle time again from a request answered as already shared", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.chromeRunsOnOpen();
+  w.rexRunsUntilStopped();
+  w.streamsEnd();
+  w.hostSends("sahaj", request("sahaj 10106"));
+  // Six checks with no client make the Chrome idle.
+  watch(w, {
+    SHARE_WATCHER_IDLE_SECONDS: "1.2",
+    SHARE_WATCHER_IDLE_CHECK_SECONDS: "0.2",
+  });
+  await eventually(() => w.shares().length === 1, "the record");
+  const chrome = chromePidOf(w.shares()[0]);
+  await new Promise((done) => setTimeout(done, 600));
+  w.hostSends("sahaj", request("sahaj 10106"));
+  await eventually(
+    () => w.notifications().some((n) => /already shared/i.test(n)),
+    "the repeated request's answer",
+  );
+  // Past the idle time counted from the first share.
+  await new Promise((done) => setTimeout(done, 800));
+  assert.ok(alive(chrome), "Chrome still runs");
+  await eventually(() => !alive(chrome), "Chrome to quit");
+});
+
+test("stops, and names the setting, when an idle setting is not a number above 0", () => {
+  for (const env of [
+    { SHARE_WATCHER_IDLE_SECONDS: "0" },
+    { SHARE_WATCHER_IDLE_CHECK_SECONDS: "0" },
+    { SHARE_WATCHER_IDLE_SECONDS: "30m" },
+  ]) {
+    const w = world();
+    w.allowlistHolds("sahaj sahaj");
+    const r = w.run("share-watcher", [], env);
+    assert.equal(r.status, 1, JSON.stringify(env));
+    assert.match(r.stderr, new RegExp(Object.keys(env)[0]));
+    assert.deepEqual(w.rexCalls(), []);
+  }
 });
 
 test("streams each host the allowlist names, and streams it again after the stream ends", async () => {
