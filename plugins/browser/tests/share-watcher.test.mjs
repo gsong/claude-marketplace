@@ -4,6 +4,7 @@
 // profile's Chrome and forwarding it to the requested port on that host.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -117,6 +118,95 @@ test("answers a repeated request for a shared profile without a second Chrome or
   assert.match(w.notifications()[1], /already shared/i);
   assert.equal(w.openCalls().length, 1);
   assert.equal(forwards(w).length, 1);
+});
+
+// A share from before: its record line, and a forward the test starts with
+// the stub rex, so the forward's command line is a real rex forward's.
+function earlierShare(w, chromePort = 10100) {
+  const fwd = w.start(
+    join(w.bin, "rex"),
+    [
+      "--timeout",
+      "30s",
+      "-S",
+      "sahaj",
+      "forward",
+      "share",
+      "-s",
+      SESSION,
+      "--port",
+      "10106",
+      String(chromePort),
+    ],
+    {},
+    { detached: true },
+  );
+  running.push(fwd);
+  return fwd;
+}
+
+function recordHolds(w, ...lines) {
+  writeFileSync(
+    join(w.home, ".config", "agent-browser", "shares"),
+    lines.map((l) => `${l}\n`).join(""),
+  );
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("shares again when an earlier share's forward runs but its Chrome quit: stops that forward and records only the new share", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.registryHolds("10100 sahaj");
+  w.chromeStartsOnOpen();
+  w.rexRunsUntilStopped();
+  const old = earlierShare(w);
+  await eventually(() => forwards(w).length === 1, "the earlier forward");
+  recordHolds(w, `sahaj sahaj 10106 10100 ${old.child.pid} yes`);
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w);
+  await eventually(() => forwards(w).length === 2, "the new forward");
+  await eventually(() => !alive(old.child.pid), "the earlier forward to stop");
+  assert.ok(w.rexCalls().includes("stopped by TERM"));
+  assert.equal(w.openCalls().length, 1);
+  await eventually(
+    () =>
+      w.shares().length === 1 && !w.shares()[0].includes(` ${old.child.pid} `),
+    "the record to hold only the new share",
+  );
+  assert.match(w.shares()[0], /^sahaj sahaj 10106 10100 \d+ yes$/);
+  await eventually(() => w.notifications().length > 0, "the notification");
+  assert.match(w.notifications()[0], /^Shared Chrome/);
+});
+
+test("never signals a process that took an earlier share's PID: drops that share's line and shares again", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.registryHolds("10100 sahaj");
+  w.chromeStartsOnOpen();
+  w.rexRunsUntilStopped();
+  const other = spawn("sleep", ["30"], { detached: true });
+  running.push({
+    child: other,
+    exited: new Promise((done) => other.on("close", done)),
+  });
+  recordHolds(w, `sahaj sahaj 10106 10100 ${other.pid} yes`);
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w);
+  await eventually(() => forwards(w).length === 1, "the new forward");
+  await eventually(
+    () => w.shares().length === 1 && !w.shares()[0].includes(` ${other.pid} `),
+    "the record to hold only the new share",
+  );
+  assert.ok(alive(other.pid), "the other process still runs");
+  assert.equal(w.openCalls().length, 1);
 });
 
 test("records each share, and that the watcher started its Chrome", async () => {

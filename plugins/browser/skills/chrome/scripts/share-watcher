@@ -20,6 +20,10 @@ allowlist=$plugin_dir/share-allowlist
 # started is yes when the watcher opened the Chrome, and no when it found
 # the Chrome already running.
 record=$plugin_dir/shares
+# A process holds this directory while it writes the record. Each host's
+# stream runs in its own process, and each may write the record. mkdir makes
+# it or fails in one step, and macOS has no flock.
+record_lock=$record.lock
 # How long to wait before streaming a host again, in seconds. A stream ends
 # when this Mac sleeps or the host is unreachable.
 retry_seconds=${SHARE_WATCHER_RETRY_SECONDS:-10}
@@ -35,6 +39,9 @@ main() {
     echo "$allowlist grants no profile to any host, so there is nothing to watch. Write one \"<host> <chromeProfile>\" line per grant, such as: sahaj sahaj. The host is its Rex label, as rex hosts lists it." >&2
     exit 1
   fi
+  # Only one watcher runs, and no host's stream has started yet, so a lock
+  # here was left by a watcher that was killed.
+  rmdir "$record_lock" 2>/dev/null || true
   forget_ended_shares
   for host in $hosts; do
     watch_host "$host" &
@@ -116,7 +123,7 @@ share() {
     could_not_share "$forward_error"
     return 0
   fi
-  echo "$host $name $port $chrome_port $forward_pid $started" >>"$record"
+  with_record_lock add_share "$host $name $port $chrome_port $forward_pid $started"
   notify "Shared Chrome on profile $name with $host."
 }
 
@@ -184,16 +191,69 @@ open_chrome() {
   echo yes
 }
 
-# Succeeds when a live forward already shares the profile with the host's
-# port.
+# Succeeds when a live share already serves the profile to the host's port:
+# its forward still runs, and its Chrome answers. A line whose share ended
+# leaves the record. When the forward runs but its Chrome quit, as when
+# someone quits the shared Chrome, shared stops that forward first, so share
+# can open the Chrome and forward it again.
 shared() {
   [ -f "$record" ] || return 1
-  local pid
-  while read -r pid; do
-    ! kill -0 "$pid" 2>/dev/null || return 0
+  local line pid chrome_port
+  while read -r line; do
+    read -r _ _ _ chrome_port pid _ <<<"$line"
+    if forward_runs "$pid" "$1" "$3" "$chrome_port"; then
+      ! chrome_answers "$chrome_port" || return 0
+      stop_forward "$pid"
+    fi
+    with_record_lock drop_share "$line"
   done < <(awk -v host="$1" -v name="$2" -v port="$3" \
-    '$1 == host && $2 == name && $3 == port { print $5 }' "$record")
+    '$1 == host && $2 == name && $3 == port' "$record")
   return 1
+}
+
+# Succeeds when the PID runs rex forward, for the host, from this Mac's port
+# to the host's port. A forward that ended can leave its PID to another
+# process, and the watcher must never signal that process.
+forward_runs() {
+  local pid=$1 host=$2 port=$3 chrome_port=$4 command
+  command=$(ps -ww -o command= -p "$pid" 2>/dev/null) || return 1
+  case $command in
+    "rex "*" -S $host forward share "*" --port $port $chrome_port" | \
+      *"/rex "*" -S $host forward share "*" --port $port $chrome_port") return 0 ;;
+  esac
+  return 1
+}
+
+# Stops the forward, and waits up to 5s for it to end, so the host's port is
+# free for the next forward.
+stop_forward() {
+  kill "$1" 2>/dev/null || return 0
+  local tries=25
+  while kill -0 "$1" 2>/dev/null && [ "$tries" -gt 0 ]; do
+    tries=$((tries - 1))
+    sleep 0.2
+  done
+}
+
+# Runs the command while this process holds the record's lock.
+with_record_lock() {
+  until mkdir "$record_lock" 2>/dev/null; do sleep 0.1; done
+  local status=0
+  "$@" || status=$?
+  rmdir "$record_lock"
+  return "$status"
+}
+
+# Adds the line to the record. Call it through with_record_lock.
+add_share() {
+  echo "$1" >>"$record"
+}
+
+# Drops the line from the record. Call it through with_record_lock.
+drop_share() {
+  local kept=$record.$BASHPID
+  grep -vxF -- "$1" "$record" >"$kept" || true
+  mv -f "$kept" "$record"
 }
 
 # Succeeds when the request holds a profile name and a port, and nothing

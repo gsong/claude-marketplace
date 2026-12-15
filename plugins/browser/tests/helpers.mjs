@@ -66,7 +66,12 @@ case $(cat "$STUB_STATE/port-\${BASH_REMATCH[1]}" 2>/dev/null) in
 esac`,
   // Lists the processes the test set up, when asked for the columns the test
   // wrote them in. A list with no processes looks the same in any columns.
+  // Asked for one PID's command line, it asks the real ps: the PIDs a test
+  // hands a script belong to real processes the test started.
   ps: `
+if [ $# -eq 5 ] && [ "$1 $2 $3 $4" = "-ww -o command= -p" ]; then
+  exec /bin/ps "$@"
+fi
 [ $# -eq 2 ] && [ "$1" = -axo ] || unexpected "$@"
 [ -e "$STUB_STATE/ps" ] || exit 0
 [ "$2" = "$(cat "$STUB_STATE/ps-columns")" ] || unexpected "$@"
