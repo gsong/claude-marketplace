@@ -138,6 +138,8 @@ if [ -e "$STUB_STATE/rex-runs" ]; then
     exit 1
   }
   for sig in HUP INT TERM; do trap "stopped $sig" "$sig"; done
+  # A trapped signal ends wait, so ignore TERM outright.
+  [ ! -e "$STUB_STATE/rex-ignores-term" ] || trap '' TERM
   sleep 30 &
   sleeper=$!
   wait "$sleeper"
@@ -280,6 +282,10 @@ export function world() {
       const file = join(pluginDir, "shares");
       if (!existsSync(file)) return [];
       return readFileSync(file, "utf8").split("\n").filter(Boolean);
+    },
+    // rex ignores TERM, so only KILL stops it.
+    rexIgnoresTerm() {
+      writeFileSync(join(dirs.state, "rex-ignores-term"), "");
     },
     // rex forward keeps running but never says where it listens.
     forwardHangs() {

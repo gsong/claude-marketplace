@@ -31,6 +31,9 @@ retry_seconds=${SHARE_WATCHER_RETRY_SECONDS:-10}
 # requests wait in line behind it, so a forward that hangs must not block
 # them for good.
 forward_wait_seconds=${SHARE_WATCHER_FORWARD_WAIT_SECONDS:-30}
+# How long a stopped forward may take to end, in seconds, before the watcher
+# kills it. The next forward needs the host's port the old one holds.
+stop_wait_seconds=${SHARE_WATCHER_STOP_WAIT_SECONDS:-5}
 
 main() {
   local hosts host
@@ -224,12 +227,18 @@ forward_runs() {
   return 1
 }
 
-# Stops the forward, and waits up to 5s for it to end, so the host's port is
-# free for the next forward.
+# Stops the forward, so the host's port is free for the next forward. Kills
+# it when it has not ended within stop_wait_seconds.
 stop_forward() {
   kill "$1" 2>/dev/null || return 0
-  local tries=25
-  while kill -0 "$1" 2>/dev/null && [ "$tries" -gt 0 ]; do
+  local tries
+  # The loop below checks every 0.2s.
+  tries=$(awk -v s="$stop_wait_seconds" 'BEGIN { print int(s * 5) }')
+  while kill -0 "$1" 2>/dev/null; do
+    if [ "$tries" -le 0 ]; then
+      kill -KILL "$1" 2>/dev/null || true
+      return 0
+    fi
     tries=$((tries - 1))
     sleep 0.2
   done

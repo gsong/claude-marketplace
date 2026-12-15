@@ -188,6 +188,22 @@ test("shares again when an earlier share's forward runs but its Chrome quit: sto
   assert.match(w.notifications()[0], /^Shared Chrome/);
 });
 
+test("kills an earlier share's forward that ignores TERM before it forwards again", async () => {
+  const w = world();
+  w.allowlistHolds("sahaj sahaj");
+  w.registryHolds("10100 sahaj");
+  w.chromeStartsOnOpen();
+  w.rexRunsUntilStopped();
+  w.rexIgnoresTerm();
+  const old = earlierShare(w);
+  await eventually(() => forwards(w).length === 1, "the earlier forward");
+  recordHolds(w, `sahaj sahaj 10106 10100 ${old.child.pid} yes`);
+  w.hostSends("sahaj", request("sahaj 10106"));
+  watch(w, { SHARE_WATCHER_STOP_WAIT_SECONDS: "0.4" });
+  await eventually(() => forwards(w).length === 2, "the new forward");
+  await eventually(() => !alive(old.child.pid), "the earlier forward to end");
+});
+
 test("never signals a process that took an earlier share's PID: drops that share's line and shares again", async () => {
   const w = world();
   w.allowlistHolds("sahaj sahaj");
