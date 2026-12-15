@@ -264,7 +264,8 @@ export function world() {
       writeFileSync(join(dirs.state, "open-runs-chrome"), "");
     },
     // Starts a fake-chrome on the port and profile directory, as when the
-    // user opens Chrome there. Resolves the child once ps lists it.
+    // user opens Chrome there. Returns the child at once: ps lists it, and
+    // its port answers, a moment later.
     chromeRuns(port, profileDir) {
       const child = spawn(join(dirs.bin, "fake-chrome"), [port, profileDir], {
         ...spawnOptions(dirs, {}),
