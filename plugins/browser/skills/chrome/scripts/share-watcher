@@ -20,7 +20,9 @@ allowlist=$plugin_dir/share-allowlist
 # The record of shares: one line per forward the watcher opened, as
 # "<host> <profile> <host port> <this Mac's port> <forward PID> <Chrome PID>".
 # The Chrome PID is - when the watcher found the Chrome already running: only
-# a Chrome the watcher started has its PID here.
+# a Chrome the watcher started has its PID here. The forward PID is - for a
+# line kept from an earlier run, whose forward ended but whose Chrome the
+# watcher started and still has to quit.
 record=$plugin_dir/shares
 # A process holds this directory while it writes the record. Each host's
 # stream runs in its own process, and each may write the record. mkdir makes
@@ -81,13 +83,19 @@ served_hosts() {
 }
 
 # Drops the record's lines from an earlier run: their forwards ended with
-# it. Runs before any host's stream starts, so nothing else writes then.
+# it. A line whose Chrome the watcher started, and which ps still shows,
+# stays with - for its forward, so the idle loop still quits that Chrome.
+# Runs before any host's stream starts, so nothing else writes then.
 forget_ended_shares() {
   [ -f "$record" ] || return 0
-  local line pid kept=$record.$$
+  local line host name host_port port pid chrome_pid kept=$record.$$
   while read -r line; do
-    pid=$(echo "$line" | awk '{ print $5 }')
-    ! kill -0 "$pid" 2>/dev/null || echo "$line"
+    read -r host name host_port port pid chrome_pid <<<"$line"
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "$line"
+    elif [ "$chrome_pid" != - ] && [ "$(chrome_pid_on "$port" "$profiles_dir/$name")" = "$chrome_pid" ]; then
+      echo "$host $name $host_port $port - $chrome_pid"
+    fi
   done <"$record" >"$kept"
   mv -f "$kept" "$record"
 }
@@ -124,12 +132,19 @@ watch_idle() {
       fi
       if [ "$count" -ge "$checks" ]; then
         close_shares "$port"
+        # close_shares could not drop a line: close it again next check.
+        ! port_shared "$port" || now+="$port $count"$'\n'
       else
         now+="$port $count"$'\n'
       fi
     done
     quiet=$now
   done
+}
+
+# Succeeds when the record holds a line for this Mac's port.
+port_shared() {
+  [ -f "$record" ] && awk -v port="$1" '$4 == port { found = 1 } END { exit !found }' "$record"
 }
 
 # Prints each port of this Mac that the record shares, once.
@@ -152,8 +167,8 @@ close_shares() {
     read -r host name host_port _ pid chrome_pid <<<"$line"
     ! forward_runs "$pid" "$host" "$host_port" "$port" || stop_forward "$pid"
     [ "$chrome_pid" = - ] || quit_chrome "$chrome_pid" "$port" "$profiles_dir/$name"
-    # A line left in the record is closed again on the next check. Failing
-    # here would end the idle loop for good.
+    # watch_idle closes a line left in the record again on its next check.
+    # Failing here would end the idle loop for good.
     with_record_lock drop_share "$line" || true
   done < <(awk -v port="$port" '$4 == port' "$record")
 }
@@ -196,6 +211,10 @@ share() {
     notify "Refused $host's request for Chrome on profile $name: $allowlist does not allow $host that profile."
     return 0
   fi
+  # shared may drop the line of a Chrome the watcher started, so read its
+  # PID first.
+  local started
+  started=$(started_chromes "$name")
   if shared "$host" "$name" "$port"; then
     touch "$asked_dir/$shared_port"
     notify "Chrome on profile $name is already shared with $host on port $port."
@@ -211,6 +230,10 @@ share() {
     could_not_share "$chrome_pid"
     return 0
   fi
+  if [ "$chrome_pid" = - ]; then
+    # shellcheck disable=SC2086 # one PID per word
+    chrome_pid=$(started_earlier "$chrome_port" "$profiles_dir/$name" $started)
+  fi
   if ! forward "$host" "$session" "$port" "$chrome_port"; then
     could_not_share "$forward_error"
     return 0
@@ -218,6 +241,29 @@ share() {
   touch "$asked_dir/$chrome_port"
   with_record_lock add_share "$host $name $port $chrome_port $forward_pid $chrome_pid"
   notify "Shared Chrome on profile $name with $host."
+}
+
+# Prints the PID of each Chrome the watcher started on the profile, as the
+# record holds them.
+started_chromes() {
+  [ ! -f "$record" ] || awk -v name="$1" '$2 == name && $6 != "-" { print $6 }' "$record" | sort -u
+}
+
+# Prints the PID of the Chrome on the port and profile directory when it is
+# one of the PIDs given: a Chrome the watcher started for an earlier share.
+# Prints - otherwise.
+started_earlier() {
+  local port=$1 profile=$2 current pid
+  shift 2
+  if current=$(chrome_pid_on "$port" "$profile"); then
+    for pid; do
+      if [ "$pid" = "$current" ]; then
+        echo "$pid"
+        return 0
+      fi
+    done
+  fi
+  echo -
 }
 
 # Says why share could not share. Reads share's host and name.
