@@ -186,17 +186,23 @@ config_flag() {
 # subagents', apart from every other session's, so session-end can close them
 # all at once. The idle timeout ends a helper its session left behind.
 agent_browser() {
-  printf '%s' "$(binary)"
+  printf '%s' "$(binary "$root")"
   [ -z "$session_id" ] || printf ' --namespace %s' "$session_id"
   printf ' --idle-timeout %s\n' "$idle_timeout"
 }
 
 # Writes the Claude session's file: the Claude that runs connect, the repo
 # root, and each scratch profile, the one given last. Does nothing outside a
-# Claude session.
+# Claude session. When it cannot take the lock, connect still runs, and
+# session-end will miss this run's scratch profile.
 record_session() {
   [ -n "$session_id" ] || return 0
-  mkdir -p "$sessions_dir"
+  with_session_lock "$session_id" write_session_file "$@" || true
+}
+
+# Writes the session file through a temporary file, keeping the profile lines
+# the file already holds. Call it through with_session_lock.
+write_session_file() {
   local file=$sessions_dir/$session_id tmp pid started
   tmp=$(mktemp "$file.XXXXXX")
   {
@@ -204,7 +210,7 @@ record_session() {
       echo "claude $pid $started"
     fi
     echo "root $root"
-    [ ! -f "$file" ] || sed -n '/^profile /p' "$file"
+    [ ! -f "$file" ] || session_field "$file" profile | sed 's/^/profile /'
     [ -z "${1:-}" ] || echo "profile $1"
   } >"$tmp"
   mv -f "$tmp" "$file"

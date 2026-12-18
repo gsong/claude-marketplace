@@ -8,8 +8,11 @@
 #   session-end --sweep    cleans up after each session whose Claude has
 #                          exited; connect runs it
 #   session-end --reap ID  cleans up after the session ID now
+#   session-end --reap-if-exited ID
+#                          the same, but only while the file's Claude has
+#                          exited; --sweep runs it
 #
-# The hook and --sweep start --reap in the background and return at once.
+# The hook and --sweep start the reap in the background and return at once.
 # Claude Code gives all SessionEnd hooks 1.5 seconds together, and stopping a
 # scratch Chrome can take longer.
 #
@@ -29,16 +32,16 @@ main() {
   case ${1:-} in
     "") hook ;;
     --sweep) sweep ;;
-    --reap)
+    --reap | --reap-if-exited)
       if [ $# -ne 2 ] || ! check_session_id "$2"; then usage; fi
-      reap "$2"
+      reap "$2" "$1"
       ;;
     *) usage ;;
   esac
 }
 
 usage() {
-  echo "usage: session-end [--sweep | --reap <session id>]" >&2
+  echo "usage: session-end [--sweep | --reap <session id> | --reap-if-exited <session id>]" >&2
   exit 2
 }
 
@@ -52,10 +55,10 @@ hook() {
   case $reason in clear | resume) return 0 ;; esac
   [ -z "$agent" ] || return 0
   check_session_id "$id" && [ -f "$sessions_dir/$id" ] || return 0
-  reap_later "$id"
+  reap_later --reap "$id"
 }
 
-# Starts reap_later for each session file, other than this session's, whose
+# Starts a reap for each session file, other than this session's, whose
 # Claude has exited. A file that names no Claude stays: nothing shows that its
 # session ended.
 sweep() {
@@ -64,44 +67,61 @@ sweep() {
   for file in "$sessions_dir"/*; do
     [ -f "$file" ] || continue
     id=$(basename -- "$file")
-    # connect's temporary files hold a dot, so check_session_id skips them.
+    # Temporary files hold a dot, so check_session_id skips them.
     check_session_id "$id" || continue
     [ "$id" != "${CLAUDE_CODE_SESSION_ID:-}" ] || continue
     claude_exited "$file" || continue
-    reap_later "$id"
+    reap_later --reap-if-exited "$id"
   done
+}
+
+# Cleans up after the session ID now. With --reap-if-exited, it first checks
+# again, under the lock, that the file's Claude has exited. A resumed session
+# keeps its ID, and its connect may have rewritten the file since the sweep
+# read it.
+reap() {
+  local taken profile root
+  taken=$(with_session_lock "$1" take_session_file "$1" "$2") || return 0
+  [ -n "$taken" ] || return 0
+  root=$(session_field "$taken" root | head -n 1)
+  (
+    cd "$root" 2>/dev/null || cd /
+    # binary prints a command of one or more words.
+    # shellcheck disable=SC2046
+    $(binary "$root") --namespace "$1" close --all
+  ) >/dev/null 2>&1 || true
+  while IFS= read -r profile; do
+    "$here/scratch-chrome" stop "$profile" || true
+  done < <(session_field "$taken" profile)
+  rm -f -- "$taken"
+}
+
+# Moves the session file aside and prints its new path, so a connect that
+# starts during the reap writes a fresh file. Prints nothing when there is no
+# file to reap. Call it through with_session_lock.
+take_session_file() {
+  local file=$sessions_dir/$1 taken
+  [ -f "$file" ] || return 0
+  if [ "$2" = --reap-if-exited ] && ! claude_exited "$file"; then return 0; fi
+  taken=$(mktemp "$file.reap.XXXXXX")
+  mv -f "$file" "$taken"
+  echo "$taken"
 }
 
 # Succeeds when the file names a Claude that no longer runs: its PID is gone,
 # or now belongs to a process that started at another time.
 claude_exited() {
   local line pid
-  line=$(sed -n 's/^claude //p' "$1" | head -n 1)
+  line=$(session_field "$1" claude | head -n 1)
   [ -n "$line" ] || return 1
   pid=${line%% *}
   [ "$(started_at "$pid")" != "${line#* }" ]
 }
 
-# Runs reap in the background, apart from this process, so it outlives the
-# Claude that ran the hook.
+# Runs session-end with the arguments in the background, apart from this
+# process, so it outlives the Claude that ran the hook.
 reap_later() {
-  nohup "$here/session-end" --reap "$1" </dev/null >/dev/null 2>&1 &
-}
-
-reap() {
-  local file=$sessions_dir/$1 profile
-  [ -f "$file" ] || return 0
-  root=$(sed -n 's/^root //p' "$file" | head -n 1)
-  (
-    cd "$root" 2>/dev/null || cd /
-    # binary prints a command of one or more words.
-    # shellcheck disable=SC2046
-    $(binary) --namespace "$1" close --all
-  ) >/dev/null 2>&1 || true
-  while IFS= read -r profile; do
-    "$here/scratch-chrome" stop "$profile" || true
-  done < <(sed -n 's/^profile //p' "$file")
-  rm -f -- "$file"
+  nohup "$here/session-end" "$@" </dev/null >/dev/null 2>&1 &
 }
 
 main "$@"

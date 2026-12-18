@@ -8,6 +8,7 @@ We now clean up from the Claude session's ID, `CLAUDE_CODE_SESSION_ID`:
 - `connect` writes `~/.config/agent-browser/sessions/<session id>`. It holds the PID and start time of the Claude that ran it, the repo root, and each scratch profile it started.
 - A plugin SessionEnd hook runs `agent-browser --namespace <id> close --all`, then `scratch-chrome stop` for each recorded profile, then deletes the file. It skips the `clear` and `resume` reasons, and any input that carries an `agent_id`.
 - Each `connect` also does the same for every other session file whose Claude has exited: its PID is gone, or its start time changed because macOS reused the PID.
+- `connect` and the cleanup take a per-session lock before they write or clean up a session file. Without it, two subagents that ran `connect` at once could each rewrite the file, and one scratch profile would go unrecorded. A cleanup that the sweep started checks again, under the lock, that the Claude has exited. A resumed session keeps its ID, and its `connect` may have rewritten the file since the sweep read it.
 - `connect` adds `--idle-timeout 15m` to the prefix. This catches what the rest misses: a Claude killed with SIGKILL, and `/clear` and `/resume`.
 
 `close` detaches from a Chrome that agent-browser did not launch, and never quits it. So the hook never quits a persistent, remote or shared Chrome. `scratch-chrome stop` keeps its own check, which refuses every path but a `chrome-*` directory in a scratchpad.
@@ -26,7 +27,7 @@ Checked on 2026-12-17:
 ## Considered options
 
 - **Record each agent-browser session name in the state file.** Rejected: the main agent invents its subagents' names after `connect` runs, so their sessions would be missed.
-- **Act on `/clear` and `/resume` too.** Rejected: work can go on after them, and the hook would close sessions still in use. After those, the helpers wait for the idle timeout, and a scratch Chrome waits until that Claude exits.
+- **Act on `/clear` and `/resume` too.** Rejected: work can go on after them, and the hook would close sessions still in use. After those, the helpers wait for the idle timeout. A scratch Chrome waits for the first `connect` after that Claude exits, because `/clear` gives the session a new ID, and the hook then looks for a file under the new ID.
 - **Sweep scratch Chromes that are old and have no CDP client.** Rejected: a live session that paused past the idle timeout looks the same, and the sweep would quit a Chrome it still needs. Whether the Claude that started it is alive is the signal that tells them apart.
 
 ## Consequences
@@ -35,3 +36,6 @@ Checked on 2026-12-17:
 - A live session that waits more than 15 minutes between browser commands loses its helper. The next command starts a new one.
 - `connect` run by hand, with no `CLAUDE_CODE_SESSION_ID`, prints no namespace and writes no file, as before.
 - A session file that never found its Claude ancestor holds no PID, so no sweep removes it. The hook still does.
+  This happens when Claude does not run as the native `claude` binary, such as an npm install, which `ps` lists as `node`. It also happens in a container image that has no `ps`.
+- The sweep compares the recorded PIDs with the processes on its own machine. If a container ever shares the Mac's `~/.config/agent-browser`, a `connect` in the container would treat live Mac sessions as exited. The plugin does not share that directory today.
+- A resumed session that has not run `connect` yet still names its old, exited Claude. A sweep in that gap closes its namespace, and its helpers start again on the next command.

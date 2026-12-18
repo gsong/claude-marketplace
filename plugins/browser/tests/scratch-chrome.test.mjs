@@ -16,13 +16,7 @@ import {
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
-import { CHROME, world } from "./helpers.mjs";
-
-function scratchpad(w) {
-  const dir = join(w.home, "session", "scratchpad");
-  mkdirSync(dir, { recursive: true });
-  return dir;
-}
+import { alive, CHROME, profileAt, scratchpad, world } from "./helpers.mjs";
 
 test("start refuses to run anywhere but macOS", () => {
   const w = world();
@@ -88,13 +82,6 @@ test("start refuses a directory that is not a scratchpad", () => {
   assert.deepEqual(w.openCalls(), []);
 });
 
-// A directory with a file in it, standing in for a profile full of logins.
-function profileAt(dir) {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "Cookies"), "logins");
-  return dir;
-}
-
 function persistentProfile(w) {
   return profileAt(
     join(w.home, ".config", "agent-browser", "profiles", "people-matcher"),
@@ -115,15 +102,6 @@ function fakeChrome(w, profile) {
     `${pid} ${CHROME} --remote-debugging-port=9300 --user-data-dir=${profile} --no-first-run`,
   );
   return pid;
-}
-
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 test("stop quits the scratch Chrome and deletes its profile", () => {

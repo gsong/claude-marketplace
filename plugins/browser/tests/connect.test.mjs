@@ -9,16 +9,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { CHROME, world } from "./helpers.mjs";
+import { CHROME, scratchpad, world } from "./helpers.mjs";
 
 const SIDECAR =
   '{\n  "cdp": "10082",\n  "chromeProfile": "people-matcher"\n}\n';
-
-function scratchpad(w) {
-  const dir = join(w.home, "session", "scratchpad");
-  mkdirSync(dir, { recursive: true });
-  return dir;
-}
 
 // Makes the directory, and its parents.
 function dir(...parts) {
