@@ -207,8 +207,37 @@ lines_with_flag() {
 # holds "claude <pid> <start time>" for the Claude that ran connect, when
 # connect found it, then "root <dir>", then one "profile <dir>" line per
 # scratch profile. session-end reads it to clean up after the session.
+# Write or reap it only through with_session_lock.
 # shellcheck disable=SC2034 # the scripts that source this file read it
 sessions_dir=$plugin_dir/sessions
+
+# Prints the value of each line in the session file that starts with the key:
+# claude, root or profile.
+session_field() {
+  sed -n "s/^$2 //p" "$1"
+}
+
+# Runs the command while this process holds the session ID's lock, so two
+# connect runs in one session, or a connect and a reap, do not lose each
+# other's lines. The lock is a directory, since mkdir makes it or fails in one
+# step, and macOS has no flock. A run killed outright leaves the lock, so the
+# wait ends with a message instead of hanging.
+with_session_lock() {
+  local lock=$sessions_dir/$1.lock status=0 deadline
+  shift
+  mkdir -p "$sessions_dir"
+  deadline=$(($(date +%s) + 10))
+  until mkdir "$lock" 2>/dev/null; do
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "Another run has held $lock for 10 seconds. If no connect or session-end run is going, the lock is stale: a killed run left it behind. Remove it with: rmdir $lock" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  "$@" || status=$?
+  rmdir "$lock"
+  return "$status"
+}
 
 # How long an agent-browser helper waits for a command before it exits.
 # agent-browser exempts a Chrome it attaches to from its own default timeout,
@@ -224,14 +253,13 @@ check_session_id() {
   esac
 }
 
-# Prints the agent-browser command to run from $root: the repo's pinned copy
-# through pnpm when package.json lists it in dependencies or devDependencies,
-# else the global one. pnpm runs on node, so without node only the global one
-# can run. The caller sets root.
-# shellcheck disable=SC2154
+# Prints the agent-browser command to run from the given repo root: the repo's
+# pinned copy through pnpm when package.json lists it in dependencies or
+# devDependencies, else the global one. pnpm runs on node, so without node
+# only the global one can run.
 binary() {
-  if [ -f "$root/package.json" ] && command -v node >/dev/null &&
-    node -e "$listed" "$root/package.json" 2>/dev/null; then
+  if [ -f "$1/package.json" ] && command -v node >/dev/null &&
+    node -e "$lists_agent_browser_js" "$1/package.json" 2>/dev/null; then
     echo "pnpm exec agent-browser"
   else
     echo "agent-browser"
@@ -240,7 +268,7 @@ binary() {
 
 # node code that succeeds when the package.json at argv[1] lists agent-browser
 # in dependencies or devDependencies.
-listed='
+lists_agent_browser_js='
 const pkg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const lists = ["dependencies", "devDependencies"].some((key) =>
   Object.hasOwn(pkg[key] ?? {}, "agent-browser"),
@@ -249,10 +277,12 @@ process.exit(lists ? 0 : 1);
 '
 
 # Prints the PID of the nearest ancestor process named claude, or fails when
-# there is none, as when a person runs the script by hand.
+# there is none, as when a person runs the script by hand. A container can
+# run Claude as PID 1. ps names an npm install of Claude node, so this finds
+# only the native claude binary.
 claude_pid() {
   local pid=$PPID comm
-  while [ "${pid:-0}" -gt 1 ]; do
+  while [ "${pid:-0}" -gt 0 ]; do
     comm=$(ps -o comm= -p "$pid" 2>/dev/null) || return 1
     if [ "$(basename -- "$comm")" = claude ]; then
       echo "$pid"

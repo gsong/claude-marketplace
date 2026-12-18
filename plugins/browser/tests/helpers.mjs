@@ -572,6 +572,34 @@ export function notificationEvent(session, title, body) {
   };
 }
 
+// The session scratchpad that connect and scratch-chrome take, made empty.
+export function scratchpad(w) {
+  const dir = join(w.home, "session", "scratchpad");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+// A directory with a file in it, standing in for a profile full of logins.
+export function profileAt(dir) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "Cookies"), "logins");
+  return dir;
+}
+
+export function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Gives a background run time to act, for a test that checks it did nothing.
+export function settle(ms = 300) {
+  return new Promise((done) => setTimeout(done, ms));
+}
+
 // Polls until check() returns true, or fails after the timeout.
 export async function eventually(check, what, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
