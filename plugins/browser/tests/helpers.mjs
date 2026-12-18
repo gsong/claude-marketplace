@@ -1,9 +1,10 @@
 // Shared by the script suites. Not a test file: CI runs *.test.mjs only.
 //
 // Each test runs a script as a subprocess with stand-ins for the commands
-// that touch the Mac: uname, curl, ps, lsof and open, plus mise and rex. The stand-ins read and write
-// a state directory, so a test decides which ports answer and which Chrome
-// processes ps lists, then reads back what open was asked to start.
+// that touch the Mac: uname, curl, ps, lsof and open, plus mise, rex and
+// agent-browser. The stand-ins read and write a state directory, so a test
+// decides which ports answer and which Chrome processes ps lists, then reads
+// back what open was asked to start.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -74,6 +75,10 @@ esac`,
 if [ $# -eq 5 ] && [ "$1 $2 $3 $4" = "-ww -o command= -p" ]; then
   exec /bin/ps "$@"
 fi
+# One column of one PID, such as its parent or start time, the same way.
+if [ $# -eq 4 ] && [ "$1" = -o ] && [ "$3" = -p ]; then
+  exec /bin/ps "$@"
+fi
 [ $# -eq 2 ] && [ "$1" = -axo ] || unexpected "$@"
 [ -e "$STUB_STATE/ps" ] || exit 0
 columns=$(cat "$STUB_STATE/ps-columns")
@@ -103,6 +108,9 @@ trap quit TERM
 sleep 600 &
 sleeper=$!
 wait "$sleeper"`,
+  // Logs each call as "<working directory>: <arguments>", one per line.
+  "agent-browser": `
+echo "$PWD: $*" >>"$STUB_STATE/agent-browser.log"`,
   // Knows one call: the question setup asks about the browser:start task. It
   // answers with the task the test set, fails with the message the test set,
   // or, by default, finds no task, as real mise does.
@@ -427,6 +435,27 @@ export function world() {
       if (!existsSync(log)) return [];
       return readFileSync(log, "utf8").split("\n").filter(Boolean);
     },
+    // The file connect keeps for the Claude session, as lines, or null when
+    // there is none.
+    sessionFile(id) {
+      const file = join(pluginDir, "sessions", id);
+      if (!existsSync(file)) return null;
+      return readFileSync(file, "utf8").split("\n").filter(Boolean);
+    },
+    // Writes the file for the Claude session, as connect would.
+    sessionHolds(id, ...lines) {
+      mkdirSync(join(pluginDir, "sessions"), { recursive: true });
+      writeFileSync(
+        join(pluginDir, "sessions", id),
+        lines.map((l) => `${l}\n`).join(""),
+      );
+    },
+    // The calls agent-browser got, as "<working directory>: <arguments>".
+    agentBrowserCalls() {
+      const log = join(dirs.state, "agent-browser.log");
+      if (!existsSync(log)) return [];
+      return readFileSync(log, "utf8").split("\n").filter(Boolean);
+    },
     // The argument lists rex was called with, one string per call.
     rexCalls() {
       const log = join(dirs.state, "rex.log");
@@ -473,13 +502,15 @@ export function world() {
   };
 }
 
-// The scripts read AGENT_BROWSER_CDP to tell the container from the Mac, and
-// AGENT_BROWSER_SHARED_FROM to look for Shared Chrome. A test sets each one
-// or leaves it unset, whatever the shell running the tests has.
+// The scripts read AGENT_BROWSER_CDP to tell the container from the Mac,
+// AGENT_BROWSER_SHARED_FROM to look for Shared Chrome, and
+// CLAUDE_CODE_SESSION_ID to name the session's file. A test sets each one or
+// leaves it unset, whatever the shell running the tests has.
 function spawnOptions(dirs, env) {
   const {
     AGENT_BROWSER_CDP: _cdp,
     AGENT_BROWSER_SHARED_FROM: _sharedFrom,
+    CLAUDE_CODE_SESSION_ID: _sessionId,
     ...inherited
   } = process.env;
   return {

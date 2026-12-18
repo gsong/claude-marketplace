@@ -53,7 +53,7 @@ test("on the Mac with agent-browser.json, starts the repo's persistent Chrome", 
   assert.deepEqual(output(r), {
     mode: "persistent",
     root: w.cwd,
-    prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+    prefix: `agent-browser --idle-timeout 15m --config ${w.cwd}/agent-browser.json`,
   });
   assert.ok(w.isUp(10082));
 });
@@ -69,7 +69,7 @@ test("on the Mac without agent-browser.json, starts a scratch Chrome", () => {
   assert.deepEqual(out, {
     mode: "scratch",
     root: w.cwd,
-    prefix: "agent-browser --cdp 9300",
+    prefix: "agent-browser --idle-timeout 15m --cdp 9300",
     port: "9300",
     profile: out.profile,
   });
@@ -130,7 +130,7 @@ for (const [what, packageJson, binary] of [
     assert.equal(r.status, 0, r.stderr);
     assert.equal(
       output(r).prefix,
-      `${binary} --config ${w.cwd}/agent-browser.json`,
+      `${binary} --idle-timeout 15m --config ${w.cwd}/agent-browser.json`,
     );
   });
 }
@@ -171,7 +171,7 @@ for (const [where, env] of CONTAINERS) {
     assert.deepEqual(output(r), {
       mode: "remote",
       root: w.cwd,
-      prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+      prefix: `agent-browser --idle-timeout 15m --config ${w.cwd}/agent-browser.json`,
     });
     assert.deepEqual(w.curlCalls(), [
       "-sf --max-time 10 http://host.docker.internal:10082/json/version",
@@ -246,7 +246,7 @@ test("quotes a repo root with a space for the shell", () => {
   assert.equal(output(r).root, root);
   assert.equal(
     output(r).prefix,
-    `agent-browser --config ${w.cwd}/my\\ repo/agent-browser.json`,
+    `agent-browser --idle-timeout 15m --config ${w.cwd}/my\\ repo/agent-browser.json`,
   );
 });
 
@@ -272,7 +272,7 @@ test("on grey when the forwarded port answers, drives Shared Chrome without star
   assert.deepEqual(output(r), {
     mode: "shared",
     root: w.cwd,
-    prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+    prefix: `agent-browser --idle-timeout 15m --config ${w.cwd}/agent-browser.json`,
   });
   assert.deepEqual(w.openCalls(), []);
 });
@@ -319,7 +319,7 @@ test("on grey with --local, starts grey's own persistent Chrome", () => {
   assert.deepEqual(output(r), {
     mode: "persistent",
     root: w.cwd,
-    prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+    prefix: `agent-browser --idle-timeout 15m --config ${w.cwd}/agent-browser.json`,
   });
   assert.ok(w.isUp(10082));
 });
@@ -365,7 +365,7 @@ test("on grey with --request, asks for Shared Chrome and drives it once the port
   assert.deepEqual(output(r), {
     mode: "shared",
     root: w.cwd,
-    prefix: `agent-browser --config ${w.cwd}/agent-browser.json`,
+    prefix: `agent-browser --idle-timeout 15m --config ${w.cwd}/agent-browser.json`,
   });
   assert.deepEqual(w.openCalls(), []);
 });
@@ -451,4 +451,70 @@ test("on grey with --request when Shared Chrome already answers, drives it witho
   assert.equal(r.status, 0, r.stderr);
   assert.equal(output(r).mode, "shared");
   assert.equal(w.blockOutput(), "");
+});
+
+const SESSION = "aaaa1111-2222-3333-4444-555566667777";
+
+test("in a Claude session, puts agent-browser in the session's namespace and records the repo root", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.chromeStartsOnOpen();
+  const r = w.run("connect", [scratchpad(w)], {
+    CLAUDE_CODE_SESSION_ID: SESSION,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(
+    output(r).prefix,
+    `agent-browser --namespace ${SESSION} --idle-timeout 15m --config ${w.cwd}/agent-browser.json`,
+  );
+  assert.ok(w.sessionFile(SESSION).includes(`root ${w.cwd}`));
+});
+
+test("in a Claude session in scratch mode, records each scratch profile it starts", () => {
+  const w = world();
+  const pad = scratchpad(w);
+  w.chromeStartsOnOpen();
+  const env = { CLAUDE_CODE_SESSION_ID: SESSION };
+  const first = output(w.run("connect", [pad], env)).profile;
+  const second = output(w.run("connect", [pad], env)).profile;
+  assert.notEqual(first, second);
+  const lines = w.sessionFile(SESSION);
+  assert.deepEqual(
+    lines.filter((l) => l.startsWith("profile ")),
+    [`profile ${first}`, `profile ${second}`],
+  );
+});
+
+test("in the container in a Claude session, uses the namespace too", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.macChromeAnswers();
+  const r = w.run("connect", [scratchpad(w)], {
+    AGENT_BROWSER_CDP: "http://host.docker.internal:10082",
+    CLAUDE_CODE_SESSION_ID: SESSION,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(output(r).prefix, new RegExp(`--namespace ${SESSION} `));
+});
+
+test("outside a Claude session, adds no namespace and writes no file", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.chromeStartsOnOpen();
+  const r = w.run("connect", [scratchpad(w)]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(output(r).prefix, /--namespace/);
+  assert.equal(w.sessionFile(SESSION), null);
+});
+
+test("ignores a session ID that could leave the sessions directory", () => {
+  const w = world();
+  w.sidecar(SIDECAR);
+  w.chromeStartsOnOpen();
+  const r = w.run("connect", [scratchpad(w)], {
+    CLAUDE_CODE_SESSION_ID: "../escape",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(output(r).prefix, /--namespace/);
+  assert.equal(w.sessionFile("../escape"), null);
 });
