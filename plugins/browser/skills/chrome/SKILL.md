@@ -21,7 +21,7 @@ It picks the mode, starts or reaches Chrome, and prints `key=value` lines:
 
 - `mode=`: `persistent` runs Chrome on the repo's profile, which keeps its logins. `scratch` runs Chrome on a throwaway profile, which starts signed out of everything. `remote` reaches the Chrome a human runs on the Mac. `shared` reaches the Chrome that another Mac forwards here with `browser-share`, on that Mac's profile and sign-ins. `connect --request` asks the other Mac to share its Chrome, then waits for it. `connect --local` skips Shared Chrome and runs this Mac's own persistent Chrome. For logins that outlive the session, `/browser:setup` gives the repo a persistent profile.
 - `root=`: the repo root. That is the nearest directory, from the current one upward, that holds `agent-browser.json`, or else the git root.
-- `prefix=`: the exact command that runs `agent-browser`, with its connection flag, such as `agent-browser --cdp 9301`. Every `agent-browser` below means this prefix. Add no `--port`: `screenshot` reads it as a path.
+- `prefix=`: the exact command that runs `agent-browser`, with its connection flag, such as `agent-browser --namespace <id> --idle-timeout 15m --cdp 9301`. Inside a Claude session, the namespace keeps this session's agent-browser sessions apart from every other Claude session's, so the plugin can close them when the session ends. Every `agent-browser` below means this prefix. Add no `--port`: `screenshot` reads it as a path.
 - `port=` and `profile=`, in scratch mode only. Keep `profile=` for `scratch-chrome stop`.
 
 When it exits non-zero, show the user its message:
@@ -62,6 +62,8 @@ When the task is done, run `agent-browser close`. In scratch mode, then quit tha
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/skills/chrome/scripts/scratch-chrome" stop "<profile>"
 ```
+
+If the session ends first, the plugin's SessionEnd hook does both. Still clean up yourself, since the hook skips `/clear` and `/resume`.
 
 ## Parallel agents
 

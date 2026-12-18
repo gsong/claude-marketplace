@@ -202,3 +202,69 @@ lines_with_flag() {
       }
     }'
 }
+
+# One file per Claude session that ran connect, named by its session ID. It
+# holds "claude <pid> <start time>" for the Claude that ran connect, when
+# connect found it, then "root <dir>", then one "profile <dir>" line per
+# scratch profile. session-end reads it to clean up after the session.
+# shellcheck disable=SC2034 # the scripts that source this file read it
+sessions_dir=$plugin_dir/sessions
+
+# How long an agent-browser helper waits for a command before it exits.
+# agent-browser exempts a Chrome it attaches to from its own default timeout,
+# so without this a dead session's helper stays attached for good.
+# shellcheck disable=SC2034 # the scripts that source this file read it
+idle_timeout=15m
+
+# Succeeds when the ID may name a session file and an agent-browser
+# namespace: letters, digits, "-" and "_" only, so it holds no slash or dot.
+check_session_id() {
+  case $1 in
+    "" | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;;
+  esac
+}
+
+# Prints the agent-browser command to run from $root: the repo's pinned copy
+# through pnpm when package.json lists it in dependencies or devDependencies,
+# else the global one. pnpm runs on node, so without node only the global one
+# can run. The caller sets root.
+# shellcheck disable=SC2154
+binary() {
+  if [ -f "$root/package.json" ] && command -v node >/dev/null &&
+    node -e "$listed" "$root/package.json" 2>/dev/null; then
+    echo "pnpm exec agent-browser"
+  else
+    echo "agent-browser"
+  fi
+}
+
+# node code that succeeds when the package.json at argv[1] lists agent-browser
+# in dependencies or devDependencies.
+listed='
+const pkg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const lists = ["dependencies", "devDependencies"].some((key) =>
+  Object.hasOwn(pkg[key] ?? {}, "agent-browser"),
+);
+process.exit(lists ? 0 : 1);
+'
+
+# Prints the PID of the nearest ancestor process named claude, or fails when
+# there is none, as when a person runs the script by hand.
+claude_pid() {
+  local pid=$PPID comm
+  while [ "${pid:-0}" -gt 1 ]; do
+    comm=$(ps -o comm= -p "$pid" 2>/dev/null) || return 1
+    if [ "$(basename -- "$comm")" = claude ]; then
+      echo "$pid"
+      return 0
+    fi
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') || return 1
+  done
+  return 1
+}
+
+# Prints when the process started, or nothing when it has exited. The C
+# locale keeps the text the same in every session that compares it.
+started_at() {
+  LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/ *$//' || true
+}

@@ -7,6 +7,12 @@
 # Prints key=value lines on stdout: mode=, root=, prefix=, and in scratch mode
 # port= and profile=, which scratch-chrome start prints.
 #
+# Inside a Claude session, the prefix puts agent-browser in the session's
+# namespace, and connect writes the session's file under
+# ~/.config/agent-browser/sessions. session-end reads it when the session ends.
+# connect also runs session-end --sweep, which cleans up after each session
+# whose Claude has exited.
+#
 # With AGENT_BROWSER_SHARED_FROM set, such as on grey, the mode is shared when
 # the repo's port answers and no Chrome here holds it: browser-share, run on
 # that machine, forwards its Chrome to this port. When the port leads anywhere
@@ -48,7 +54,11 @@ main() {
     --request) request=1 && shift ;;
   esac
   [ $# -eq 1 ] || usage
-  local root
+  session_id=${CLAUDE_CODE_SESSION_ID:-}
+  check_session_id "$session_id" || session_id=
+  # Cleans up after each session whose Claude has exited, in the background.
+  "$here/session-end" --sweep || true
+  local root scratch_profile=''
   if in_container; then
     root=$(sidecar_dir) || stop 3 "Found no agent-browser.json, and $container_rule. The container only reaches a Chrome on the Mac that agent-browser.json names. Run /browser:setup in a Claude session on the Mac, then commit agent-browser.json."
     cd "$root"
@@ -69,6 +79,7 @@ main() {
     root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$PWD
     scratch "$1"
   fi
+  record_session "$scratch_profile"
   echo "root=$root"
 }
 
@@ -88,7 +99,7 @@ remote() {
   [ -n "${AGENT_BROWSER_CDP:-}" ] || stop 4 "AGENT_BROWSER_CDP is empty, so the container could not resolve the Mac's address, and cannot reach its Chrome."
   cdp_answers "$AGENT_BROWSER_CDP" || stop 5 "The Mac's Chrome does not answer at $AGENT_BROWSER_CDP. Run mise run browser:start in a terminal on the Mac, from the repo root."
   echo "mode=remote"
-  echo "prefix=$(binary) $(config_flag)"
+  echo "prefix=$(agent_browser) $(config_flag)"
 }
 
 # Succeeds when this session should drive Shared Chrome: this machine borrows
@@ -131,7 +142,7 @@ share_or_local() {
 
 shared() {
   echo "mode=shared"
-  echo "prefix=$(binary) $(config_flag)"
+  echo "prefix=$(agent_browser) $(config_flag)"
 }
 
 # Stops on the machine that borrows Shared Chrome when the repo's port does not
@@ -149,15 +160,16 @@ persistent() {
   # browser-start reports on stdout, which carries only key=value lines here.
   "$here/browser-start" >&2 || exit 6
   echo "mode=persistent"
-  echo "prefix=$(binary) $(config_flag)"
+  echo "prefix=$(agent_browser) $(config_flag)"
 }
 
 scratch() {
   local started port
   started=$("$here/scratch-chrome" start "$1") || exit 7
   port=$(sed -n 's/^port=//p' <<<"$started")
+  scratch_profile=$(sed -n 's/^profile=//p' <<<"$started")
   echo "mode=scratch"
-  echo "prefix=$(binary) --cdp $port"
+  echo "prefix=$(agent_browser) --cdp $port"
   echo "$started"
 }
 
@@ -169,27 +181,34 @@ config_flag() {
   printf -- '--config %q\n' "$root/agent-browser.json"
 }
 
-# Prints the agent-browser command to run: the repo's pinned copy through pnpm
-# when package.json lists it in dependencies or devDependencies, else the
-# global one. pnpm runs on node, so without node only the global one can run.
-binary() {
-  if [ -f "$root/package.json" ] && command -v node >/dev/null &&
-    node -e "$listed" "$root/package.json" 2>/dev/null; then
-    echo "pnpm exec agent-browser"
-  else
-    echo "agent-browser"
-  fi
+# Prints the agent-browser command and the flags every call shares. Inside a
+# Claude session, the session's namespace keeps its helpers, and its
+# subagents', apart from every other session's, so session-end can close them
+# all at once. The idle timeout ends a helper its session left behind.
+agent_browser() {
+  printf '%s' "$(binary)"
+  [ -z "$session_id" ] || printf ' --namespace %s' "$session_id"
+  printf ' --idle-timeout %s\n' "$idle_timeout"
 }
 
-# node code that succeeds when the package.json at argv[1] lists agent-browser
-# in dependencies or devDependencies.
-listed='
-const pkg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-const lists = ["dependencies", "devDependencies"].some((key) =>
-  Object.hasOwn(pkg[key] ?? {}, "agent-browser"),
-);
-process.exit(lists ? 0 : 1);
-'
+# Writes the Claude session's file: the Claude that runs connect, the repo
+# root, and each scratch profile, the one given last. Does nothing outside a
+# Claude session.
+record_session() {
+  [ -n "$session_id" ] || return 0
+  mkdir -p "$sessions_dir"
+  local file=$sessions_dir/$session_id tmp pid started
+  tmp=$(mktemp "$file.XXXXXX")
+  {
+    if pid=$(claude_pid) && started=$(started_at "$pid") && [ -n "$started" ]; then
+      echo "claude $pid $started"
+    fi
+    echo "root $root"
+    [ ! -f "$file" ] || sed -n '/^profile /p' "$file"
+    [ -z "${1:-}" ] || echo "profile $1"
+  } >"$tmp"
+  mv -f "$tmp" "$file"
+}
 
 # Prints the nearest directory, from the current one upward, that holds
 # agent-browser.json. A workspace of nested clones keeps one at its top, above
