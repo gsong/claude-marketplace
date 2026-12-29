@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import surfaces
 
 BOUNCE_TTL_SECONDS = 30 * 60
+GH_TIMEOUT_SECONDS = 10
 
 
 def main() -> None:
@@ -144,35 +145,38 @@ def _rule_files(profile: str) -> list[Path]:
 
 # --- scanning ----------------------------------------------------------
 
-GH_TIMEOUT_SECONDS = 10
-
 
 def _new_findings(rule_files: list[Path], text: surfaces.Text, cwd: Path) -> list[str]:
     """The findings this send is answerable for. An edit sends the whole body
     again, so a finding on a line the current body already holds is not its own.
     The body is fetched only when there is a finding to judge."""
     findings = _scan(rule_files, text)
-    if not text.replaces or not any(_is_finding(line) for line in findings):
+    if not text.current_body_args or not any(_is_finding(line) for line in findings):
         return findings
-    current = _gh_output(text.replaces, cwd)
+    current = _gh_output(text.current_body_args, cwd)
     if current is None:
         return findings
-    sent = text.text.splitlines()
-    kept = {line.strip() for line in current.splitlines()}
-    known = {_without_count(line) for line in _scan(rule_files, surfaces.Text("", current))}
+    # voice-scan.pl numbers lines by "\n" alone. splitlines() also breaks on
+    # characters such as U+2028, which would shift every number after one.
+    sent = text.text.split("\n")
+    kept = {line.strip() for line in current.split("\n")}
+    known = dict(filter(None, map(_draft_count, _scan(rule_files, surfaces.Text("", current)))))
 
     def is_new(finding: str) -> bool:
         match = re.match(r"line (\d+): ", finding)
         if match:
             return sent[int(match.group(1)) - 1].strip() not in kept
-        return _without_count(finding) not in known
+        counted = _draft_count(finding)
+        return counted is None or counted[1] > known.get(counted[0], 0)
 
     return [finding for finding in findings if is_new(finding)]
 
 
-def _without_count(finding: str) -> str:
-    """A whole-draft finding ends in its counts, which move with any edit."""
-    return re.sub(r" \(\d+ in \d+ words\)$", "", finding)
+def _draft_count(finding: str) -> tuple[str, int] | None:
+    """The rule and its count, from a finding about the whole draft. An edit
+    answers for one only when it raises the count."""
+    match = re.match(r"draft: (.*) \((\d+) in \d+ words\)$", finding)
+    return (match.group(1), int(match.group(2))) if match else None
 
 
 def _gh_output(args: tuple[str, ...], cwd: Path) -> str | None:
@@ -180,7 +184,7 @@ def _gh_output(args: tuple[str, ...], cwd: Path) -> str | None:
         result = subprocess.run(
             ["gh", *args], capture_output=True, check=False, cwd=cwd, text=True, timeout=GH_TIMEOUT_SECONDS
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
     return result.stdout if result.returncode == 0 else None
 
