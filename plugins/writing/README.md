@@ -26,6 +26,8 @@ Long items, such as an artifact or a doc, go through fixed stages. Claude drafts
 
 Most sends get an advisory note. A send you cannot take back is different. That means a Slack message, sent or scheduled, or a `gh` comment, review, or PR body. When the lint finds violations, the send is bounced once. Claude sees the findings before the text goes out. It fixes what is a real violation, or keeps the text, and sends again. A retry within 30 minutes goes through. A later one is bounced again.
 
+`gh pr edit` and `gh issue edit` send the whole body again. The lint fetches the current body with `gh` and reports only the lines the edit adds or changes. If it cannot fetch the body, it reports every line.
+
 A broken lint never blocks a send. Any error in `send-lint` lets the call through.
 
 Repo markdown means any `.md` or `.markdown` file outside `ai-swap/`. The gate skips `CLAUDE.md`, `AGENTS.md`, and `SKILL.md`. It also skips any path with a `skills`, `agents`, `commands`, `references`, `.claude`, `docs-ai`, or `node_modules` segment.

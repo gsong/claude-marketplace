@@ -27,6 +27,9 @@ class Text:
     label: str
     text: str
     html: bool = False
+    # The `gh` arguments that print the text this one replaces. Empty when the
+    # send adds new text.
+    replaces: tuple[str, ...] = ()
 
 
 @dataclass
@@ -35,6 +38,8 @@ class Extract:
     # Names what the send lands on, for the bounce-once key. Empty on a soft
     # surface, where nothing is bounced.
     target: str = ""
+    # What Text.replaces should say for a heredoc that feeds this send.
+    replaces: tuple[str, ...] = ()
 
 
 @dataclass
@@ -192,14 +197,14 @@ def _gh(tool_input: dict, cwd: Path) -> Extract:
 
     texts: list[Text] = []
     target = ""
-    fed: set[int] = set()
+    fed: dict[int, tuple[str, ...]] = {}
     for args, feeds in _gh_invocations(tokens):
         found = _gh_pr_issue(args, cwd) if args[0] in {"pr", "issue"} else _gh_api(args, cwd)
         if found is None:
             continue
         texts += found.texts
         target = target or found.target
-        fed |= feeds
+        fed |= dict.fromkeys(feeds, found.replaces)
     if not target:
         return Extract()
 
@@ -207,7 +212,7 @@ def _gh(tool_input: dict, cwd: Path) -> Extract:
     # python3 or a file in the same command is code or data.
     for index, body in enumerate(heredocs):
         if index in fed:
-            texts += _json_or_raw(f"heredoc {index + 1}", body)
+            texts += _replacing(fed[index], _json_or_raw(f"heredoc {index + 1}", body))
     return Extract(texts, target)
 
 
@@ -359,6 +364,7 @@ def _gh_pr_issue(args: list[str], cwd: Path) -> Extract | None:
         return None
     texts: list[Text] = []
     repo, number = "", ""
+    subjects: list[str] = []
     i = 2
     while i < len(args):
         arg = args[i]
@@ -380,9 +386,26 @@ def _gh_pr_issue(args: list[str], cwd: Path) -> Extract | None:
             i += 1
         else:
             number = number or _pr_number(arg)
+            subjects.append(arg)
             i += 1
     parts = ["gh", noun, args[1], repo, f"#{number}" if number else ""]
-    return Extract(texts, " ".join(p for p in parts if p))
+    replaces = _view_args(noun, subjects, repo) if args[1] == "edit" else ()
+    return Extract(_replacing(replaces, texts), " ".join(p for p in parts if p), replaces)
+
+
+def _view_args(noun: str, subjects: list[str], repo: str) -> tuple[str, ...]:
+    """The `gh` arguments that print the body an edit replaces. An edit of
+    several issues has no single body to compare with, and neither has one whose
+    number is a shell variable. Both are read as new text."""
+    if len(subjects) > 1 or any("$" in value for value in (*subjects, repo)):
+        return ()
+    return (noun, "view", *subjects, *(("--repo", repo) if repo else ()), "--json", "body", "--jq", ".body")
+
+
+def _replacing(replaces: tuple[str, ...], texts: list[Text]) -> list[Text]:
+    for text in texts:
+        text.replaces = replaces
+    return texts
 
 
 def _gh_api(args: list[str], cwd: Path) -> Extract | None:

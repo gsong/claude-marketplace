@@ -13,6 +13,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -695,6 +696,64 @@ test("hard gh: deny first, allow the retry, deny a different PR", () => {
   assertDeny(comment(12), /#12/);
   assert.equal(comment(12), null);
   assertDeny(comment(13), /#13/);
+});
+
+// Puts a stand-in `gh` first on PATH. It prints `body`, or fails when body is
+// null, and logs its arguments, so a test can tell what the hook asked for.
+function stubGh(body) {
+  const dir = mkdtempSync(join(tmpdir(), "wl-gh-"));
+  const log = join(dir, "log");
+  writeFileSync(join(dir, "body"), body ?? "");
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh\necho "$*" >> "${log}"\n${body === null ? "exit 1" : `cat "${join(dir, "body")}"`}\n`,
+    { mode: 0o755 },
+  );
+  return {
+    env: { PATH: `${dir}:${process.env.PATH}` },
+    calls: () => (existsSync(log) ? readFileSync(log, "utf-8") : ""),
+  };
+}
+
+test("gh issue edit: a line the body already holds is not flagged", () => {
+  const gh = stubGh("- [ ] tick me\nold techword line\n");
+  const body = "- [x] tick me\nold techword line";
+  const command = `gh issue edit 66 -R o/r --body '${body}'`;
+  assert.equal(lint(bash(command), { env: gh.env }), null);
+  assert.match(gh.calls(), /^issue view 66 --repo o\/r --json body/);
+});
+
+test("gh pr edit: only the changed line is flagged", () => {
+  const gh = stubGh("old techword line\nplain\n");
+  const command = `gh pr edit --body-file - <<'EOF'\nold techword line\nnew techword line\nEOF`;
+  const out = lint(bash(command), { env: gh.env });
+  assertDeny(out, /line 2: the word techword/);
+  assert.doesNotMatch(out.permissionDecisionReason, /line 1:/);
+});
+
+test("gh issue edit: every line is judged when the body cannot be read", () => {
+  const command = "gh issue edit 66 --body 'old techword line'";
+  assertDeny(lint(bash(command), { env: stubGh(null).env }), /techword/);
+});
+
+test("gh issue edit: several issues have no one body to compare with", () => {
+  const gh = stubGh("old techword line\n");
+  const command = "gh issue edit 66 67 --body 'old techword line'";
+  assertDeny(lint(bash(command), { env: gh.env }), /techword/);
+  assert.equal(gh.calls(), "");
+});
+
+test("gh: a clean edit and a new comment never fetch a body", () => {
+  const gh = stubGh("techword\n");
+  assert.equal(
+    lint(bash("gh issue edit 66 --body 'fine'"), { env: gh.env }),
+    null,
+  );
+  assertDeny(
+    lint(bash("gh issue comment 66 --body techword"), { env: gh.env }),
+    /techword/,
+  );
+  assert.equal(gh.calls(), "");
 });
 
 test("a PR URL and a bare number are the same gh target", () => {

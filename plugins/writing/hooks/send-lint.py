@@ -62,7 +62,7 @@ def main() -> None:
     rule_files = _rule_files(surface.profile)
     if not rule_files:
         return
-    reports = [(text.label, _scan(rule_files, text)) for text in found.texts]
+    reports = [(text.label, _new_findings(rule_files, text, cwd)) for text in found.texts]
     reports = [(label, lines) for label, lines in reports if lines]
 
     bounce = _bounce_path(payload, tool_name, found.target) if surface.hard else None
@@ -143,6 +143,46 @@ def _rule_files(profile: str) -> list[Path]:
 
 
 # --- scanning ----------------------------------------------------------
+
+GH_TIMEOUT_SECONDS = 10
+
+
+def _new_findings(rule_files: list[Path], text: surfaces.Text, cwd: Path) -> list[str]:
+    """The findings this send is answerable for. An edit sends the whole body
+    again, so a finding on a line the current body already holds is not its own.
+    The body is fetched only when there is a finding to judge."""
+    findings = _scan(rule_files, text)
+    if not text.replaces or not any(_is_finding(line) for line in findings):
+        return findings
+    current = _gh_output(text.replaces, cwd)
+    if current is None:
+        return findings
+    sent = text.text.splitlines()
+    kept = {line.strip() for line in current.splitlines()}
+    known = {_without_count(line) for line in _scan(rule_files, surfaces.Text("", current))}
+
+    def is_new(finding: str) -> bool:
+        match = re.match(r"line (\d+): ", finding)
+        if match:
+            return sent[int(match.group(1)) - 1].strip() not in kept
+        return _without_count(finding) not in known
+
+    return [finding for finding in findings if is_new(finding)]
+
+
+def _without_count(finding: str) -> str:
+    """A whole-draft finding ends in its counts, which move with any edit."""
+    return re.sub(r" \(\d+ in \d+ words\)$", "", finding)
+
+
+def _gh_output(args: tuple[str, ...], cwd: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["gh", *args], capture_output=True, check=False, cwd=cwd, text=True, timeout=GH_TIMEOUT_SECONDS
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
 
 
 def _scan(rule_files: list[Path], text: surfaces.Text) -> list[str]:
