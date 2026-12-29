@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOOK = join(HERE, "..", "hooks", "send-lint.sh");
+const SHIPPED_RULES = join(HERE, "..", "defaults", "rules");
 
 const SLACK = "mcp__plugin_slack_slack__slack_";
 const DOCS = "mcp__claude_ai_Claude_Docs__";
@@ -734,6 +735,47 @@ test("gh pr edit: only the changed line is flagged", () => {
 test("gh issue edit: every line is judged when the body cannot be read", () => {
   const command = "gh issue edit 66 --body 'old techword line'";
   assertDeny(lint(bash(command), { env: stubGh(null).env }), /techword/);
+});
+
+test("gh issue edit: every line is judged when the body is not UTF-8", () => {
+  const gh = stubGh(Buffer.from([0xff, 0xfe]));
+  const command = "gh issue edit 66 --body 'old techword line'";
+  assertDeny(lint(bash(command), { env: gh.env }), /techword/);
+});
+
+test("gh edit: a flag's value is not read as the issue or PR", () => {
+  for (const [command, view] of [
+    ["gh pr edit --attach x.png", "pr view --json"],
+    ["gh issue edit 66 --parent 12", "issue view 66 --json"],
+    ["gh issue edit 66 --add-sub-issue 12", "issue view 66 --json"],
+    ["gh issue edit 66 -Ro/r", "issue view 66 --repo o/r --json"],
+  ]) {
+    const gh = stubGh("old techword line\n");
+    const out = lint(bash(`${command} --body 'old techword line'`), {
+      env: gh.env,
+    });
+    assert.equal(out, null, command);
+    assert.ok(gh.calls().startsWith(view), gh.calls());
+  }
+});
+
+test("gh issue edit: a U+2028 in the body does not hide a new line", () => {
+  const gh = stubGh("a\u2028b\nplain\n");
+  const command =
+    "gh issue edit 66 --body 'a\u2028b\nnew techword line\nplain'";
+  assertDeny(lint(bash(command), { env: gh.env }), /line 2: .*techword/);
+});
+
+test("gh issue edit: em dashes are flagged only when the edit adds some", () => {
+  const padding = "One two three four five six.\n".repeat(40);
+  const body = (dashes) => `${"a — b\n".repeat(dashes)}${padding}`;
+  const edit = (text) =>
+    lint(bash(`gh issue edit 66 --body '${text}'`), {
+      env: stubGh(body(6)).env,
+      rules: SHIPPED_RULES,
+    });
+  assert.equal(edit(`${body(6)}A new line.`), null);
+  assertDeny(edit(body(12)), /em dashes .*\(12 in/);
 });
 
 test("gh issue edit: several issues have no one body to compare with", () => {

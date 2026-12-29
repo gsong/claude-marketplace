@@ -15,7 +15,7 @@ import json
 import re
 import shlex
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 
@@ -27,9 +27,9 @@ class Text:
     label: str
     text: str
     html: bool = False
-    # The `gh` arguments that print the text this one replaces. Empty when the
+    # The `gh` arguments that print the body this text replaces. Empty when the
     # send adds new text.
-    replaces: tuple[str, ...] = ()
+    current_body_args: tuple[str, ...] = ()
 
 
 @dataclass
@@ -38,8 +38,8 @@ class Extract:
     # Names what the send lands on, for the bounce-once key. Empty on a soft
     # surface, where nothing is bounced.
     target: str = ""
-    # What Text.replaces should say for a heredoc that feeds this send.
-    replaces: tuple[str, ...] = ()
+    # What Text.current_body_args should say for a heredoc that feeds this send.
+    current_body_args: tuple[str, ...] = ()
 
 
 @dataclass
@@ -204,7 +204,7 @@ def _gh(tool_input: dict, cwd: Path) -> Extract:
             continue
         texts += found.texts
         target = target or found.target
-        fed |= dict.fromkeys(feeds, found.replaces)
+        fed |= dict.fromkeys(feeds, found.current_body_args)
     if not target:
         return Extract()
 
@@ -212,7 +212,7 @@ def _gh(tool_input: dict, cwd: Path) -> Extract:
     # python3 or a file in the same command is code or data.
     for index, body in enumerate(heredocs):
         if index in fed:
-            texts += _replacing(fed[index], _json_or_raw(f"heredoc {index + 1}", body))
+            texts += _with_current_body(_json_or_raw(f"heredoc {index + 1}", body), fed[index])
     return Extract(texts, target)
 
 
@@ -225,6 +225,9 @@ GH_VALUE_FLAGS = {
     "-r", "--reviewer", "-m", "--milestone", "-p", "--project", "-T", "--template",
     "--add-label", "--remove-label", "--add-assignee", "--remove-assignee",
     "--add-reviewer", "--remove-reviewer", "--add-project", "--remove-project", "--type",
+    "--attach", "--recover", "--parent", "--blocked-by", "--blocking",
+    "--add-sub-issue", "--remove-sub-issue", "--add-blocked-by", "--remove-blocked-by",
+    "--add-blocking", "--remove-blocking",
 }
 GH_API_VALUE_FLAGS = {
     "-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview",
@@ -369,6 +372,8 @@ def _gh_pr_issue(args: list[str], cwd: Path) -> Extract | None:
     while i < len(args):
         arg = args[i]
         name, eq, inline = arg.partition("=") if arg.startswith("--") else (arg, "", "")
+        if name.startswith("-R") and len(name) > 2:
+            name, eq, inline = "-R", "=", name[2:].removeprefix("=")
         value = inline if eq else (args[i + 1] if i + 1 < len(args) else "")
         step = 1 if eq else 2
         if name in {"-b", "--body"}:
@@ -389,23 +394,21 @@ def _gh_pr_issue(args: list[str], cwd: Path) -> Extract | None:
             subjects.append(arg)
             i += 1
     parts = ["gh", noun, args[1], repo, f"#{number}" if number else ""]
-    replaces = _view_args(noun, subjects, repo) if args[1] == "edit" else ()
-    return Extract(_replacing(replaces, texts), " ".join(p for p in parts if p), replaces)
+    view = _view_args(noun, subjects, repo) if args[1] == "edit" else ()
+    return Extract(_with_current_body(texts, view), " ".join(p for p in parts if p), view)
 
 
 def _view_args(noun: str, subjects: list[str], repo: str) -> tuple[str, ...]:
-    """The `gh` arguments that print the body an edit replaces. An edit of
-    several issues has no single body to compare with, and neither has one whose
-    number is a shell variable. Both are read as new text."""
+    """The `gh` arguments that print the body an edit replaces. Empty when the
+    edit names several issues, or when the number or the repo is a shell
+    variable. The lint then judges the whole text."""
     if len(subjects) > 1 or any("$" in value for value in (*subjects, repo)):
         return ()
     return (noun, "view", *subjects, *(("--repo", repo) if repo else ()), "--json", "body", "--jq", ".body")
 
 
-def _replacing(replaces: tuple[str, ...], texts: list[Text]) -> list[Text]:
-    for text in texts:
-        text.replaces = replaces
-    return texts
+def _with_current_body(texts: list[Text], view: tuple[str, ...]) -> list[Text]:
+    return [replace(text, current_body_args=view) for text in texts]
 
 
 def _gh_api(args: list[str], cwd: Path) -> Extract | None:
