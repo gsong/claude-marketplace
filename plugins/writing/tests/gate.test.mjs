@@ -315,6 +315,18 @@ test("shipped rules: an ISO date is not read as a range", () => {
   );
 });
 
+test("shipped rules: a YYYY-MM month is not read as a range", () => {
+  const path = draft("technical", "Settlement 2026-10 landed.\n");
+  assert.equal(onWrite(path, SHIPPED_RULES), null);
+});
+
+test("shipped rules: a year range that is no month is flagged", () => {
+  for (const line of ["the 2024-26 season\n", "from 2024-2026\n"]) {
+    const out = onWrite(draft("technical", line), SHIPPED_RULES);
+    assert.match(out ?? "", /line 1: number range/, line);
+  }
+});
+
 test("shipped rules: an en dash range passes", () => {
   assert.equal(
     onWrite(draft("technical", "the run took 10–20 minutes\n"), SHIPPED_RULES),
