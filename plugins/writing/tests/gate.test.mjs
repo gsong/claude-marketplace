@@ -173,6 +173,13 @@ test("report: a bold lead-in ending in a colon is its own sentence", () => {
   assert.equal(onWrite(draft("technical", body)), null);
 });
 
+test("report: a lead-in in any emphasis marker is its own sentence", () => {
+  for (const mark of ["*", "**", "***", "_", "__", "___", "`"]) {
+    const body = `${mark}Alpha beta gamma delta.${mark} One two three four five six.`;
+    assert.equal(onWrite(draft("technical", body)), null, mark);
+  }
+});
+
 test("report: a list item with a bold lead-in is not flagged", () => {
   const body = "- **Alpha beta gamma delta.** One two three four five six.";
   assert.equal(onWrite(draft("technical", body)), null);
