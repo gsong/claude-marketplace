@@ -130,12 +130,12 @@ for my $n (0 .. $#lines) {
     next unless $maxwords;
     # A heading, a table row, a quote and a list item are not sentences.
     next if $line =~ m{^\s*(?:[#>|]|[-*+]\s|\d+[.)]\s)};
-    # A bold lead-in whose text ends in terminal punctuation, such as
-    # `**Why.**` or `**Note:**`, is a sentence of its own. Without this it
+    # A bold or italic lead-in whose text ends in terminal punctuation, such as
+    # `**Why.**` or `_Note:_`, is a sentence of its own. Without this it
     # merges with the sentence after it, and a colon never ends a sentence.
-    # A lead-in with no punctuation inside the bold stays part of the sentence.
+    # A lead-in with no punctuation inside the emphasis stays part of the sentence.
     my $lead = '';
-    $lead = $1 if $line =~ s/^\s*(\*\*[^*]*[.!?:]\*\*)\s+//;
+    $lead = $1 if $line =~ s/^\s*((\*{1,3}|_{1,3})(?:(?!\2).)*[.!?:]\2)\s+//;
     for my $sentence (($lead ne '' ? ($lead) : ()), split /(?<=[.!?])\s+/, $line) {
         my @sentence_words = grep { /\S/ } split /\s+/, $sentence;
         if (@sentence_words > $maxwords) {
