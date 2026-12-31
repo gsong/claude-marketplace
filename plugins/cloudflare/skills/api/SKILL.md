@@ -9,8 +9,7 @@ Do the Cloudflare work yourself, through the first tool on this list that can do
 
 1. **wrangler**, for everything it covers: Workers, D1, KV, R2, Queues, Pages, secrets, deploys. Run it the way the repo does, such as `pnpm exec wrangler` when `package.json` lists it.
 2. **cf-api**, the Cloudflare API at `https://api.cloudflare.com/client/v4` with a full-access token, for everything else. wrangler's login grants no Access, Zero Trust or DNS scopes, so those go here.
-3. **The Cloudflare MCP server**, only when the API cannot do the job.
-4. **The dashboard**, through `/browser:chrome`, only when no API exists, such as checking out a paid plan.
+3. **The dashboard**, through `/browser:chrome`, only when no API exists, such as checking out a paid plan.
 
 ## cf-api
 
