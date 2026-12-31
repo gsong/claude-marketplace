@@ -274,6 +274,22 @@ test("records each share, with the PID of the Chrome the watcher started", async
   assert.ok(chromePids(w).includes(Number(chromePid)), w.shares()[0]);
 });
 
+for (const [what, leave] of [
+  ["file", (path) => writeFileSync(path, "")],
+  ["directory, from a version before 2.3.1,", (path) => mkdirSync(path)],
+]) {
+  test(`records a share after a killed watcher left its lock ${what} behind`, async () => {
+    const w = world();
+    w.allowlistHolds("sahaj sahaj");
+    w.chromeStartsOnOpen();
+    w.rexRunsUntilStopped();
+    w.hostSends("sahaj", request("sahaj 10106"));
+    leave(join(w.home, ".config", "agent-browser", "shares.lock"));
+    watch(w);
+    await eventually(() => w.shares().length > 0, "the record");
+  });
+}
+
 test("shares a Chrome already open on the profile, without opening another, and records no Chrome PID for it", async () => {
   const w = world();
   w.allowlistHolds("sahaj sahaj");
