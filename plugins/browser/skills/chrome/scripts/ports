@@ -14,9 +14,8 @@ set -euo pipefail
 # shellcheck source=chrome.sh
 . "$(dirname "${BASH_SOURCE[0]}")/chrome.sh"
 
-# A run holds this directory while it reads and writes the registry. mkdir
-# makes it or fails in one step, and macOS has no flock.
-lock_dir=$registry.lock
+# A run holds this lock while it reads and writes the registry.
+lock_file=$registry.lock
 # How long a run waits for another run's lock, in seconds.
 lock_wait_seconds=${PORTS_LOCK_WAIT_SECONDS:-10}
 
@@ -90,14 +89,14 @@ give() {
 lock() {
   mkdir -p "$(dirname "$registry")"
   local deadline=$(($(date +%s) + lock_wait_seconds))
-  until mkdir "$lock_dir" 2>/dev/null; do
+  until take_lock "$lock_file"; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "Another ports run has held $lock_dir for $lock_wait_seconds seconds. If no ports run is going, the lock is stale: a killed run left it behind. Remove it with: rmdir $lock_dir" >&2
+      echo "Another ports run has held $lock_file for $lock_wait_seconds seconds. If no ports run is going, the lock is stale: a killed run left it behind. Remove it with: rm -rf $lock_file" >&2
       exit 1
     fi
     sleep 0.1
   done
-  trap 'rmdir "$lock_dir"' EXIT
+  trap 'rm -f "$lock_file"' EXIT
   trap 'exit 1' HUP INT TERM
 }
 

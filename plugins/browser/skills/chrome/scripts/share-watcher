@@ -24,9 +24,8 @@ allowlist=$plugin_dir/share-allowlist
 # line kept from an earlier run, whose forward ended but whose Chrome the
 # watcher started and still has to quit.
 record=$plugin_dir/shares
-# A process holds this directory while it writes the record. Each host's
-# stream runs in its own process, and each may write the record. mkdir makes
-# it or fails in one step, and macOS has no flock.
+# A process holds this lock while it writes the record. Each host's stream
+# runs in its own process, and each may write the record.
 record_lock=$record.lock
 # How long to wait before streaming a host again, in seconds. A stream ends
 # when this Mac sleeps or the host is unreachable.
@@ -57,8 +56,9 @@ main() {
     exit 1
   fi
   # Only one watcher runs, and no host's stream has started yet, so a lock
-  # here was left by a watcher that was killed.
-  rmdir "$record_lock" 2>/dev/null || true
+  # here was left by a watcher that was killed. Versions before 2.3.1 left a
+  # directory, so remove that too.
+  rm -rf "$record_lock"
   mkdir -p "$asked_dir"
   forget_ended_shares
   watch_idle &
@@ -397,10 +397,10 @@ stop_forward() {
 
 # Runs the command while this process holds the record's lock.
 with_record_lock() {
-  until mkdir "$record_lock" 2>/dev/null; do sleep 0.1; done
+  until take_lock "$record_lock"; do sleep 0.1; done
   local status=0
   "$@" || status=$?
-  rmdir "$record_lock"
+  rm -f "$record_lock"
   return "$status"
 }
 

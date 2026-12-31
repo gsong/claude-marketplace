@@ -409,11 +409,12 @@ export function world() {
         lines.map((l) => `${l}\n`).join(""),
       );
     },
-    // The directory a ports run holds while it reads and writes the registry.
-    lockDir: join(pluginDir, "ports.lock"),
+    // The lock file a ports run holds while it reads and writes the registry.
+    lockFile: join(pluginDir, "ports.lock"),
     // A lock left behind by a ports run that was killed.
     leftOverLock() {
-      mkdirSync(this.lockDir, { recursive: true });
+      mkdirSync(pluginDir, { recursive: true });
+      writeFileSync(this.lockFile, "");
     },
     registry() {
       const file = join(pluginDir, "ports");
