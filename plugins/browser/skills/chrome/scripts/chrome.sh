@@ -217,25 +217,32 @@ session_field() {
   sed -n "s/^$2 //p" "$1"
 }
 
+# Takes the lock, or fails at once when another run holds it. The lock is a
+# file that bash itself creates: with noclobber on, bash creates it or fails in
+# one step. macOS has no flock. mkdir is not safe here: the Rust mkdir in
+# Ubuntu 26.04 can succeed in two runs at once. Free the lock with rm -f.
+take_lock() {
+  (set -o noclobber && : >"$1") 2>/dev/null
+}
+
 # Runs the command while this process holds the session ID's lock, so two
 # connect runs in one session, or a connect and a reap, do not lose each
-# other's lines. The lock is a directory, since mkdir makes it or fails in one
-# step, and macOS has no flock. A run killed outright leaves the lock, so the
-# wait ends with a message instead of hanging.
+# other's lines. A run killed outright leaves the lock, so the wait ends with
+# a message instead of hanging.
 with_session_lock() {
   local lock=$sessions_dir/$1.lock status=0 deadline
   shift
   mkdir -p "$sessions_dir"
   deadline=$(($(date +%s) + 10))
-  until mkdir "$lock" 2>/dev/null; do
+  until take_lock "$lock"; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "Another run has held $lock for 10 seconds. If no connect or session-end run is going, the lock is stale: a killed run left it behind. Remove it with: rmdir $lock" >&2
+      echo "Another run has held $lock for 10 seconds. If no connect or session-end run is going, the lock is stale: a killed run left it behind. Remove it with: rm -rf $lock" >&2
       return 1
     fi
     sleep 0.1
   done
   "$@" || status=$?
-  rmdir "$lock"
+  rm -f "$lock"
   return "$status"
 }
 

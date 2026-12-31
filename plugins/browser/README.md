@@ -55,7 +55,7 @@ Each repo needs its own port. Two repos on one port drive the same Chrome, so on
 
 The port registry, `~/.config/agent-browser/ports`, holds one `<port> <profile>` line per repo. Setup picks the first port in 10100-10199 that the registry does not list, no running Chrome holds, and nothing answers on. `browser-start` records its port each time it runs, so a repo set up by hand joins the registry on its next start. When the registry gives that port to another profile, `browser-start` warns and opens Chrome anyway.
 
-Each `ports` run holds the directory `~/.config/agent-browser/ports.lock` while it reads and writes the registry, so two runs at once cannot pick one port. A run killed outright can leave the directory behind. The next run then waits 10 seconds and fails with the `rmdir` command that removes it. Until then, each `browser-start` waits those 10 seconds before it opens Chrome.
+Each `ports` run holds the lock file `~/.config/agent-browser/ports.lock` while it reads and writes the registry, so two runs at once cannot pick one port. A run killed outright can leave the file behind. The next run then waits 10 seconds and fails with the `rm` command that removes it. Until then, each `browser-start` waits those 10 seconds before it opens Chrome.
 
 A throwaway Chrome from `scratch-chrome` takes the first port in 9300-9399 where no Chrome answers. The registry does not track these ports, so keep repo ports out of that range.
 
@@ -67,7 +67,7 @@ The agent cleans up when its task is done: it runs `agent-browser close`, and in
 - `connect` writes `~/.config/agent-browser/sessions/<session id>`. It names the Claude that ran it, with its start time, the repo root, and each scratch profile it started.
 - When the session ends, the plugin's SessionEnd hook runs `session-end`. It closes every agent-browser session in the namespace, stops each recorded scratch Chrome, and deletes the file. It runs in the background, since Claude Code gives SessionEnd hooks 1.5 seconds. Closing the terminal pane counts as ending the session. The hook skips `/clear` and `/resume`, since work can go on after them.
 - Each `connect` also cleans up after every other session whose Claude has exited, such as one killed outright. It checks again just before it cleans up, so a session resumed under the same ID keeps its file once its own `connect` has run.
-- `connect` and `session-end` take a lock on the session's file, `<session id>.lock`, before they write or clean up the file. So two subagents that start scratch Chromes at once both get recorded. A run killed outright can leave the lock behind. The next run waits 10 seconds, then names the `rmdir` command that removes it.
+- `connect` and `session-end` take a lock on the session's file, `<session id>.lock`, before they write or clean up the file. So two subagents that start scratch Chromes at once both get recorded. A run killed outright can leave the lock behind. The next run waits 10 seconds, then names the `rm` command that removes it.
 - `connect` adds `--idle-timeout 15m` to the prefix. agent-browser exempts a Chrome it attaches to from its own default timeout, so without it a helper that nothing cleaned up stays attached for good. A helper that times out in a live session starts again on the next command.
 
 `close` detaches from Chrome and never quits it, so cleanup leaves a persistent, remote or shared Chrome running. It quits only a scratch Chrome, through `scratch-chrome stop`.

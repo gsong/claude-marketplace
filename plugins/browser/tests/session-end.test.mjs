@@ -10,10 +10,11 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  rmdirSync,
+  rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -266,9 +267,14 @@ function sessionLock(w, id) {
   return join(w.home, ".config", "agent-browser", "sessions", `${id}.lock`);
 }
 
+function holdSessionLock(w, id) {
+  mkdirSync(dirname(sessionLock(w, id)), { recursive: true });
+  writeFileSync(sessionLock(w, id), "");
+}
+
 test("connect waits for the session's lock before it writes the file", async () => {
   const w = world();
-  mkdirSync(sessionLock(w, ID), { recursive: true });
+  holdSessionLock(w, ID);
   w.chromeStartsOnOpen();
   const run = w.start("connect", [scratchpad(w)], {
     CLAUDE_CODE_SESSION_ID: ID,
@@ -277,7 +283,7 @@ test("connect waits for the session's lock before it writes the file", async () 
   await settle(1000);
   assert.equal(run.child.exitCode, null, "connect ran past the lock");
   assert.equal(w.sessionFile(ID), null);
-  rmdirSync(sessionLock(w, ID));
+  rmSync(sessionLock(w, ID));
   const r = await run.exited;
   assert.equal(r.status, 0, r.stderr);
   assert.equal(
@@ -303,12 +309,12 @@ test("two connects in one session both record their scratch profiles", async () 
 test("a reap waits for the session's lock", async () => {
   const w = world();
   w.sessionHolds(ID, `root ${w.cwd}`);
-  mkdirSync(sessionLock(w, ID), { recursive: true });
+  holdSessionLock(w, ID);
   const run = w.start("session-end", ["--reap", ID]);
   await settle();
   assert.notEqual(w.sessionFile(ID), null);
   assert.deepEqual(w.agentBrowserCalls(), []);
-  rmdirSync(sessionLock(w, ID));
+  rmSync(sessionLock(w, ID));
   const r = await run.exited;
   assert.equal(r.status, 0, r.stderr);
   assert.equal(w.sessionFile(ID), null);

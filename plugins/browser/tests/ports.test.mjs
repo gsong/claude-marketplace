@@ -3,7 +3,7 @@
 // repo uses, and records it in the registry, ~/.config/agent-browser/ports.
 
 import assert from "node:assert/strict";
-import { existsSync, rmdirSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { test } from "node:test";
 
 import { CHROME, world } from "./helpers.mjs";
@@ -190,10 +190,10 @@ for (const args of [
     assert.equal(r.status, 1);
     assert.equal(r.stdout, "");
     assert.match(r.stderr, /stale/);
-    assert.ok(r.stderr.includes(`rmdir ${w.lockDir}`), r.stderr);
+    assert.ok(r.stderr.includes(`rm -rf ${w.lockFile}`), r.stderr);
     assert.deepEqual(w.registry(), ["10100 givingpath"]);
     // The lock may belong to a live run, so this run leaves it alone.
-    assert.ok(existsSync(w.lockDir));
+    assert.ok(existsSync(w.lockFile));
   });
 }
 
@@ -213,7 +213,7 @@ test("a run leaves no lock behind, whether it succeeds or fails", () => {
     before?.();
     const r = w.run("ports", args);
     assert.equal(r.status, status, `${args.join(" ")}: ${r.stderr}`);
-    assert.ok(!existsSync(w.lockDir), `${args.join(" ")} left ${w.lockDir}`);
+    assert.ok(!existsSync(w.lockFile), `${args.join(" ")} left ${w.lockFile}`);
   }
 });
 
@@ -221,7 +221,7 @@ test("a run waits for another run's lock, then goes ahead", async () => {
   const w = world();
   w.leftOverLock();
   const running = w.runTogether(["ports", ["record", "10100", "givingpath"]]);
-  setTimeout(() => rmdirSync(w.lockDir), 500);
+  setTimeout(() => rmSync(w.lockFile), 500);
   const [r] = await running;
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(w.registry(), ["10100 givingpath"]);
