@@ -6,7 +6,7 @@
 
 | Skill               | Trigger                                       | Description                                                                       |
 | ------------------- | --------------------------------------------- | --------------------------------------------------------------------------------- |
-| `/cloudflare:api`   | any task that reads or changes Cloudflare     | Pick wrangler, then `cf-api`, then the MCP server, then the dashboard             |
+| `/cloudflare:api`   | any task that reads or changes Cloudflare     | Pick wrangler, then `cf-api`, then the dashboard                                  |
 | `/cloudflare:setup` | "set up Cloudflare API access", cf-api exit 3 | Create a full-access API token in the dashboard and save it straight to 1Password |
 
 ## How the token is kept
