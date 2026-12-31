@@ -221,6 +221,8 @@ session_field() {
 # file that bash itself creates: with noclobber on, bash creates it or fails in
 # one step. macOS has no flock. mkdir is not safe here: the Rust mkdir in
 # Ubuntu 26.04 can succeed in two runs at once. Free the lock with rm -f.
+# Versions before 2.3.1 took a directory, which also blocks this. So a message
+# that says how to remove a stale lock names rm -rf.
 take_lock() {
   (set -o noclobber && : >"$1") 2>/dev/null
 }

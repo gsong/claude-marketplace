@@ -3,7 +3,8 @@
 // repo uses, and records it in the registry, ~/.config/agent-browser/ports.
 
 import assert from "node:assert/strict";
-import { existsSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { test } from "node:test";
 
 import { CHROME, world } from "./helpers.mjs";
@@ -196,6 +197,21 @@ for (const args of [
     assert.ok(existsSync(w.lockFile));
   });
 }
+
+test("a lock directory from a version before 2.3.1 blocks a run until the named command removes it", () => {
+  const w = world();
+  mkdirSync(w.lockFile, { recursive: true });
+  const args = ["record", "10100", "givingpath"];
+  const blocked = w.run("ports", args, { PORTS_LOCK_WAIT_SECONDS: "1" });
+  assert.equal(blocked.status, 1);
+  assert.deepEqual(w.registry(), []);
+  const [, flags, path] = blocked.stderr.match(/rm (-\w+) (.+)$/m);
+  assert.equal(path, w.lockFile);
+  execFileSync("rm", [flags, path]);
+  const r = w.run("ports", args);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(w.registry(), ["10100 givingpath"]);
+});
 
 test("a run leaves no lock behind, whether it succeeds or fails", () => {
   const w = world();
