@@ -145,6 +145,80 @@ chrome_pids_on_profile() {
   chrome_processes pid=,command= | lines_with_flag "--user-data-dir=$1" | awk '{ print $1 }'
 }
 
+# Prints the PID of the Chrome browser process on the port and profile
+# directory, or fails when ps shows none.
+chrome_pid_on() {
+  local pid
+  pid=$(chrome_processes pid=,command= | lines_with_flag "--remote-debugging-port=$1" |
+    lines_with_flag "--user-data-dir=$2" "--user-data-dir=$2/" | awk 'NR == 1 { print $1 }')
+  [ -n "$pid" ] && echo "$pid"
+}
+
+# Succeeds when a client holds a connection to the port, as each agent-browser
+# helper does. Each rex forward opens its own connection to Chrome per client,
+# and holds none while no client uses it.
+clients_connected() {
+  [ -n "$(lsof -nP -t -iTCP:"$1" -sTCP:ESTABLISHED 2>/dev/null)" ]
+}
+
+# Quits the Chrome with the PID, but only while ps shows that PID as the
+# Chrome on the port and profile directory. Its PID may have passed to
+# another process, or the user may run their own Chrome there now.
+quit_chrome() {
+  [ "$(chrome_pid_on "$2" "$3")" = "$1" ] || return 0
+  kill "$1" 2>/dev/null || true
+}
+
+# How long the Chrome that connect opened on a repo's profile may go with no
+# client connected, in seconds, before quit-idle quits it.
+# shellcheck disable=SC2034 # the scripts that source this file read it
+idle_seconds=${BROWSER_IDLE_SECONDS:-1800}
+# How often quit-idle looks for connected clients, in seconds.
+# shellcheck disable=SC2034 # the scripts that source this file read it
+idle_check_seconds=${BROWSER_IDLE_CHECK_SECONDS:-60}
+# One file per Chrome that quit-idle watches, named by its port. This is the
+# Chrome's mark. It holds "<Chrome PID> <quit-idle PID>". A Chrome with no mark
+# was opened by the user or the share watcher, and quit-idle leaves it alone.
+idle_dir=$plugin_dir/idle
+
+# Fails, naming the setting, when its value is not a number of seconds above 0.
+check_seconds() {
+  awk -v v="$2" 'BEGIN { exit !(v ~ /^[0-9]*\.?[0-9]+$/ && v + 0 > 0) }' && return 0
+  echo "$1 is \"$2\". Set it to a number of seconds above 0, such as 1800." >&2
+  return 1
+}
+
+# Prints the number of checks in a row with no client that makes a Chrome
+# idle: the idle time $1 / the time between checks $2, rounded up. The
+# tolerance keeps 1.1 / 0.1, which comes out as 11.000000000000002, at 11.
+idle_checks() {
+  awk -v i="$1" -v c="$2" \
+    'BEGIN { n = i / c; k = int(n); if (n - k > 1e-9) k++; print (k < 1) ? 1 : k }'
+}
+
+# Starts quit-idle in the background for the Chrome on the port $1 and profile
+# directory $2. It outlives the Claude session that started it. Does nothing
+# when ps does not show that Chrome.
+watch_idle_chrome() {
+  local pid
+  pid=$(chrome_pid_on "$1" "$2") || return 0
+  nohup "$(dirname "${BASH_SOURCE[0]}")/quit-idle" "$1" "$2" "$pid" </dev/null >/dev/null 2>&1 &
+}
+
+# Starts a new watch for the Chrome on the port $1 and profile directory $2, so
+# its idle time counts from 0 again. Does nothing unless its mark names it.
+renew_idle_watch() {
+  local marked
+  read -r marked _ 2>/dev/null <"$idle_dir/$1" || return 0
+  [ "$marked" = "$(chrome_pid_on "$1" "$2")" ] || return 0
+  watch_idle_chrome "$1" "$2"
+}
+
+# Takes the mark off the port, so quit-idle leaves its Chrome running.
+keep_chrome() {
+  rm -f "$idle_dir/$1"
+}
+
 # Prints each port that a running Chrome debugs on.
 chrome_debug_ports() {
   chrome_processes command= | grep -oE -- '--remote-debugging-port=[0-9]+' | cut -d= -f2 || true
