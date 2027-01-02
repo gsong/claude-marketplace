@@ -3,11 +3,32 @@
 # a repo whose agent-browser.json names the port (cdp) and the profile
 # (chromeProfile). The profile lives at
 # ~/.config/agent-browser/profiles/<chromeProfile>.
+#
+#   browser-start                    the user's own start: Chrome stays open
+#                                    until someone quits it, even when connect
+#                                    opened it
+#   browser-start --quit-when-idle   connect's start: quit-idle quits Chrome
+#                                    once no client uses it, but only a Chrome
+#                                    that such a start opened
 set -euo pipefail
 
 here=$(dirname "${BASH_SOURCE[0]}")
 # shellcheck source=chrome.sh
 . "$here/chrome.sh"
+
+quit_when_idle=''
+case ${1:-} in
+  "") ;;
+  --quit-when-idle)
+    quit_when_idle=1
+    check_seconds BROWSER_IDLE_SECONDS "$idle_seconds" || exit 1
+    check_seconds BROWSER_IDLE_CHECK_SECONDS "$idle_check_seconds" || exit 1
+    ;;
+  *)
+    echo "usage: browser-start [--quit-when-idle]" >&2
+    exit 2
+    ;;
+esac
 
 if in_container; then
   echo "browser-start opens Chrome on the Mac, and $container_rule. Run it in a host terminal on the Mac, with AGENT_BROWSER_CDP unset. agent-browser in the container then connects to that Chrome." >&2
@@ -41,13 +62,20 @@ if chrome_answers "$port"; then
     echo "Chrome on port $port uses the profile $holder, not $profile. Quit that Chrome, or give this repo its own cdp port in $sidecar." >&2
     exit 1
   fi
+  if [ -n "$quit_when_idle" ]; then
+    renew_idle_watch "$port" "$profile"
+  else
+    keep_chrome "$port"
+  fi
   echo "Chrome is already open on port $port with the profile $profile."
   exit 0
 fi
 
+keep_chrome "$port"
 chrome_open "$port" "$profile"
 if ! chrome_wait "$port"; then
   echo "Chrome did not answer on port $port within $chrome_wait_seconds seconds. If a Chrome with this profile is open without the port, quit it and run browser-start again." >&2
   exit 1
 fi
+[ -z "$quit_when_idle" ] || watch_idle_chrome "$port" "$profile"
 echo "Chrome is open on port $port with the profile $profile."

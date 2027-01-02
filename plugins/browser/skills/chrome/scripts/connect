@@ -158,7 +158,7 @@ stop_for_choice() {
 
 persistent() {
   # browser-start reports on stdout, which carries only key=value lines here.
-  "$here/browser-start" >&2 || exit 6
+  "$here/browser-start" --quit-when-idle >&2 || exit 6
   echo "mode=persistent"
   echo "prefix=$(agent_browser) $(config_flag)"
 }

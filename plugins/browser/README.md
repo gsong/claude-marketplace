@@ -72,11 +72,24 @@ The agent cleans up when its task is done: it runs `agent-browser close`, and in
 
 `close` detaches from Chrome and never quits it, so cleanup leaves a persistent, remote or shared Chrome running. It quits only a scratch Chrome, through `scratch-chrome stop`.
 
+### Idle persistent Chrome
+
+While a Chrome runs with its debugging port open, any program on that Mac can drive it and use its sign-ins. So a persistent Chrome that `connect` opened quits once it is idle, on every Mac. `docs/adr/0004-idle-persistent-chrome-quits.md` records why.
+
+- `connect` runs `browser-start --quit-when-idle`. When that opens Chrome, it starts `quit-idle` in the background. No launchd agent is needed.
+- Every minute, `quit-idle` asks `lsof` whether any client holds a connection to the port. After 30 minutes with none, it quits that Chrome. Open tabs do not count. The sign-ins stay in the profile.
+- Each `connect`, and each request the share watcher answers for that Chrome, starts the count again.
+- A Chrome you opened with `mise run browser:start` or `browser-share` stays open. Running either one while `connect`'s Chrome is up also keeps that Chrome open.
+- `~/.config/agent-browser/idle/<port>` marks each watched Chrome, with its PID and the PID of its `quit-idle`.
+
+Set `BROWSER_IDLE_SECONDS` and `BROWSER_IDLE_CHECK_SECONDS` where `connect` runs to change the 30 minutes and the minute.
+
 ## Profile safety
 
-Losing a persistent profile means signing in to every service again. The plugin guards it three ways:
+Losing a persistent profile means signing in to every service again. The plugin guards it four ways:
 
 - Nothing in the plugin deletes, moves, renames, or resets anything under `~/.config/agent-browser/profiles/`.
+- `quit-idle` and the share watcher quit only a Chrome the plugin opened, after `ps` confirms its PID, port and profile.
 - `browser-start` never kills Chrome. When a Chrome on another profile holds the port, it exits 1 and names both profiles.
 - `scratch-chrome stop` deletes only a `chrome-*` directory inside a directory named `scratchpad`. It resolves symlinks and `..` first, and it refuses every other path.
 

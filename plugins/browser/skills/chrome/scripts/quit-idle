@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Quits the repo's Chrome that connect opened, once nothing uses it. While it
+# runs, any program on this Mac can drive it, and its sign-ins, through its
+# debugging port. The sign-ins stay in the profile, so the next connect only
+# has to start Chrome again.
+#
+#   quit-idle <port> <profile dir> <Chrome PID>
+#
+# chrome.sh's watch_idle_chrome runs it in the background. It writes the
+# Chrome's mark, which makes it that Chrome's one watch. It ends without
+# quitting Chrome once the mark names another watch or is gone: a later connect
+# started a new watch, or the user ran browser-start and keeps the Chrome.
+set -euo pipefail
+
+here=$(dirname "${BASH_SOURCE[0]}")
+# shellcheck source=chrome.sh
+. "$here/chrome.sh"
+
+main() {
+  [ $# -eq 3 ] || usage
+  local port=$1 profile=$2 chrome_pid=$3 count=0 checks
+  # Without lsof, every Chrome would look unused.
+  command -v lsof >/dev/null || exit 1
+  checks=$(idle_checks "$idle_seconds" "$idle_check_seconds")
+  mkdir -p "$idle_dir"
+  mark=$idle_dir/$port own="$chrome_pid $$"
+  echo "$own" >"$mark"
+  while true; do
+    sleep "$idle_check_seconds"
+    holds_mark || exit 0
+    [ "$(chrome_pid_on "$port" "$profile")" = "$chrome_pid" ] || break
+    if clients_connected "$port"; then count=0; else count=$((count + 1)); fi
+    [ "$count" -lt "$checks" ] || break
+  done
+  # A connect may have started a new watch during the checks above.
+  holds_mark || exit 0
+  quit_chrome "$chrome_pid" "$port" "$profile"
+  rm -f "$mark"
+}
+
+usage() {
+  echo "usage: quit-idle <port> <profile dir> <Chrome PID>" >&2
+  exit 2
+}
+
+# Succeeds while the mark still names this watch.
+holds_mark() {
+  [ "$(cat "$mark" 2>/dev/null)" = "$own" ]
+}
+
+main "$@"
